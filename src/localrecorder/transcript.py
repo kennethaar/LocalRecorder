@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from .naming import transcript_path
+from .naming import recordings as naming_recordings, transcript_path
 
 # Seconds an echo line may start or end away from what others said. An echo is heard at the
 # same moment, so the lines must overlap; the slack covers Whisper's timing. The Windows app
@@ -235,7 +235,11 @@ def search_folder(folder: Path, query: str) -> list[MeetingHits]:
     if not _query_words(query):
         return []
     out = []
-    for wav in sorted(Path(folder).glob("*.wav"), key=lambda p: p.name, reverse=True):
+    try:
+        found_files = naming_recordings(folder)
+    except OSError:
+        return []
+    for wav in sorted(found_files, key=lambda p: p.name, reverse=True):
         srt = transcript_path(wav, "srt")
         if not srt.exists():
             continue

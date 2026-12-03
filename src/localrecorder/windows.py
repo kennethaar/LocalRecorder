@@ -8,7 +8,7 @@ from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
                                QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
-from . import APP_NAME, devices, states
+from . import APP_NAME, devices
 
 DOT = "·"
 QUIET = "color: palette(placeholder-text);"
@@ -195,7 +195,6 @@ class Notice(Floating):
     ready or Transcription failed. Closing it hides it; transcribing goes on."""
     primary = Signal()
     show_file = Signal()
-    again = Signal()
     rename = Signal()
 
     def __init__(self):
@@ -208,7 +207,7 @@ class Notice(Floating):
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(8)
         self.line = _label()
-        self.links = _link(lambda href: (self.again if href == "again" else self.show_file).emit())
+        self.links = _link(lambda href: self.show_file.emit())
         self.button = QPushButton("Transcribe")
         self.button.setDefault(True)
         self.button.setMinimumWidth(130)
@@ -228,7 +227,7 @@ class Notice(Floating):
         self.box.addSpacing(6)
         self.box.addLayout(row)
 
-    def show_view(self, heading, name, when, can_rename, primary, again, line="", percent=None):
+    def show_view(self, heading, name, when, can_rename, primary, line="", percent=None):
         self.heading.setText(heading)
         self.name.setText(("%s &nbsp;%s&nbsp; <a href='rename'>Rename</a>" % (_esc(name), DOT)) if can_rename else _esc(name))
         self.when.setText(when)
@@ -244,7 +243,7 @@ class Notice(Floating):
             else:
                 self.progress.setRange(0, 100)
                 self.progress.setValue(percent)
-        self.links.setText("<a href='show'>Show in folder</a>" + ("&nbsp; %s &nbsp;<a href='again'>Transcribe again</a>" % DOT if again else ""))
+        self.links.setText("<a href='show'>Show in folder</a>")
         self.button.setText(primary)
         self.fit()
 
@@ -271,16 +270,18 @@ class SettingsDialog(QDialog):
         row.addWidget(browse)
         lay.addLayout(row)
 
-        row = QHBoxLayout()
-        row.addWidget(_label("Shortcut to start and stop", wrap=False))
-        row.addStretch(1)
-        self.shortcut = _label(s.shortcut, bold=True, wrap=False)
-        row.addWidget(self.shortcut)
-        change = QPushButton("Change...")
-        change.clicked.connect(self.change_shortcut.emit)
-        row.addWidget(change)
-        lay.addSpacing(8)
-        lay.addLayout(row)
+        from . import shortcut
+        if shortcut.available():   # offered only where the app can set it up
+            row = QHBoxLayout()
+            row.addWidget(_label("Shortcut to start and stop", wrap=False))
+            row.addStretch(1)
+            self.shortcut = _label(s.shortcut, bold=True, wrap=False)
+            row.addWidget(self.shortcut)
+            change = QPushButton("Change...")
+            change.clicked.connect(self.change_shortcut.emit)
+            row.addWidget(change)
+            lay.addSpacing(8)
+            lay.addLayout(row)
 
         row = QHBoxLayout()
         row.addWidget(_label("Record", wrap=False))
@@ -293,20 +294,19 @@ class SettingsDialog(QDialog):
         lay.addLayout(row)
 
         lay.addSpacing(8)
-        lay.addWidget(_label("Others %s your speakers" % DOT))
+        # Others: a box of its own, hidden with Only me rather than greyed out.
+        self.others = QWidget()
+        others = QVBoxLayout(self.others)
+        others.setContentsMargins(0, 0, 0, 0)
+        others.setSpacing(lay.spacing())
+        others.addWidget(_label("Others %s your speakers" % DOT))
         self.speakers, self.spk_bar, self.spk_hint = self._device_row(
-            lay, [devices.Device("", "All speakers and headsets")] + devices.speakers(), s.speakers, s.speakers_name, "Play a sound to test it")
+            others, [devices.Device("", "All speakers and headsets")] + devices.speakers(), s.speakers, s.speakers_name, "Play a sound to test it")
+        lay.addWidget(self.others)
         lay.addWidget(_label("Me %s your microphone" % DOT))
         self.mics, self.mic_bar, self.mic_hint = self._device_row(
             lay, [devices.Device("", "System default")] + devices.microphones(), s.microphone, s.microphone_name, "Talk to test it")
 
-        lay.addSpacing(8)
-        lay.addWidget(_label("Meetings are mostly in"))
-        self.model = QComboBox()
-        self.model.addItems(list(states.MODEL_CHOICES))
-        self.model.setCurrentIndex(1 if s.model == "large-v3" else 0)
-        lay.addWidget(self.model)
-        lay.addWidget(_label(states.MODEL_NOTE, quiet=True))
 
         # What the app does by itself. Only choices that work on this system are shown.
         from . import detect
@@ -379,7 +379,8 @@ class SettingsDialog(QDialog):
         return combo, bar, hint
 
     def _who(self):
-        self.speakers.setEnabled(self.record.currentIndex() == 0)
+        self.others.setVisible(self.record.currentIndex() == 0)
+        self.adjustSize()
 
     def _meter(self, kind):
         old = self.meters.pop(kind, None)
@@ -412,7 +413,6 @@ class SettingsDialog(QDialog):
         s.speakers_name = self.speakers.currentText().removesuffix(" (not connected)") if s.speakers else ""
         s.microphone = self.mics.currentData() or ""
         s.microphone_name = self.mics.currentText().removesuffix(" (not connected)") if s.microphone else ""
-        s.model = "large-v3" if self.model.currentIndex() == 1 else "large-v3-turbo"
         if self.detect is not None:
             s.detect = self.detect.isChecked()
         return s
@@ -428,7 +428,7 @@ class Welcome(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
         for w in (
-            _label("%s records your calls on this PC and writes down what was said. Press %s to start." % (APP_NAME, shortcut)),
+            _label("%s records your calls on this PC and writes down what was said.%s" % (APP_NAME, " Press %s to start." % shortcut if shortcut else "")),
             _label("What should it record?", bold=True, size=2),
             _label("Me and the others: the whole call. The transcript shows who said what."),
             _label("Only me: just what you say and promise. Best with a headset."),
@@ -491,8 +491,9 @@ class TranscriptWindow(QWidget):
     """The transcript to read, search and listen to. Turns of each speaker, one clickable line
     per stretch of speech; the playing line is lit and kept in view. Space plays and pauses,
     Ctrl+F searches, Enter goes to the next match."""
+    closed = Signal()
 
-    def __init__(self, title, segs, player, can_play, open_text):
+    def __init__(self, title, segs, player, can_play, open_text, transcribe_again):
         from PySide6.QtGui import QKeySequence, QShortcut
         from PySide6.QtWidgets import QScrollArea, QSlider, QToolButton
         from . import states, transcript
@@ -569,8 +570,8 @@ class TranscriptWindow(QWidget):
         bar.addWidget(self.time)
         lay.addLayout(bar)
         row = QHBoxLayout()
-        text_link = _link(lambda _: open_text())
-        text_link.setText("<a href='txt'>Show text file</a>")
+        text_link = _link(lambda href: open_text() if href == "txt" else transcribe_again())
+        text_link.setText("<a href='txt'>Show text file</a>&nbsp; %s &nbsp;<a href='again'>Transcribe again</a>" % DOT)
         row.addWidget(text_link)
         row.addStretch(1)
         close = QPushButton("Close")
@@ -682,12 +683,14 @@ class TranscriptWindow(QWidget):
         self.player.pause()
         self.timer.stop()
         super().closeEvent(e)
+        self.closed.emit()
 
 
 class SearchWindow(QWidget):
     """Search every transcript in the recordings folder. Hits are grouped by meeting, newest
     first; clicking one opens that transcript at that line and plays it."""
     chosen = Signal(str, int, str)   # wav, line index, query
+    found_similar = Signal(str, object)   # query, [MeetingHits]: from the meaning thread
     MAX_LINES = 300
 
     def __init__(self, folder):
@@ -718,35 +721,82 @@ class SearchWindow(QWidget):
         row.addWidget(close)
         lay.addLayout(row)
         self.timer = QTimer(self, singleShot=True, interval=250, timeout=self.search)
+        self.slow = QTimer(self, singleShot=True, interval=700, timeout=lambda: self.show_hits(looking=True))
+        self.found_similar.connect(self._similar_arrived)
+        self.hits, self.similar = [], []
         self.search()
 
     def search(self):
+        """Exact matches at once; lines with the same meaning follow from the meaning thread."""
+        q = self.box.text()
+        self.hits, self.similar = self._tx.search_folder(self.folder, q), []
+        self.show_hits()
+        self.slow.stop()
+        if q.strip():
+            self.slow.start()
+            from . import meaning
+            exact = {h.wav: {i for i, _ in h.lines} for h in self.hits}
+            folder = self.folder
+
+            def look():
+                try:
+                    meaning.index_folder(folder)
+                    found = meaning.similar(meaning.shared_model(), folder, q, exact)
+                except Exception as e:   # offline the first time, or no model: exact only
+                    from . import log
+                    log.write("Search by meaning not available: %r" % e, "app")
+                    found = []
+                self.found_similar.emit(q, found)
+            meaning.submit(look)
+
+    def _similar_arrived(self, q, found):
+        if q != self.box.text():
+            return   # typed on since
+        self.slow.stop()
+        self.similar = found
+        self.show_hits()
+
+    def show_hits(self, looking=False):
         from . import naming
         q = self.box.text()
-        hits = self._tx.search_folder(self.folder, q)
-        total = sum(len(h.lines) for h in hits)
-        self.summary.setText(self._states.search_summary(q, total, len(hits)))
+        total = sum(len(h.lines) for h in self.hits)
+        more = sum(len(h.lines) for h in self.similar)
+        self.summary.setText(self._states.search_summary(q, total, len(self.hits), more))
         body = QWidget()
         col = QVBoxLayout(body)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(2)
         shown = 0
-        for h in hits:
-            if shown >= self.MAX_LINES:
-                break
+
+        def meeting(h, mark_words):
+            nonlocal shown
             name, when = naming.recording_title(h.wav)
             col.addSpacing(10)
             col.addWidget(_label("%s %s %s" % (_esc(name), DOT, when.rsplit(",", 1)[0]) if when else _esc(name), bold=True))
             for index, seg in h.lines[: self.MAX_LINES - shown]:
+                text = self._tx.mark(seg.text, q, *MARK) if mark_words else _esc(seg.text)
                 line = _Line(index, "<span style='%s'>%s</span>&nbsp;&nbsp;<b>%s</b>&nbsp;&nbsp;%s" % (
-                    QUIET, self._states.short_time(seg.start, seg.start + 1), _esc(seg.speaker),
-                    self._tx.mark(seg.text, q, *MARK)))
+                    QUIET, self._states.short_time(seg.start, seg.start + 1), _esc(seg.speaker), text))
                 line.chosen.connect(lambda i, wav=str(h.wav): self.chosen.emit(wav, i, self.box.text()))
                 col.addWidget(line)
                 shown += 1
+
+        for h in self.hits:
+            if shown >= self.MAX_LINES:
+                break
+            meeting(h, True)
         if shown < total:
             col.addSpacing(8)
             col.addWidget(_label("And %d more lines. Add a word to narrow it down." % (total - shown), quiet=True))
+        if self.similar:
+            col.addSpacing(16)
+            col.addWidget(_label(self._states.SIMILAR_HEADING, bold=True, size=1))
+            shown = 0
+            for h in self.similar:
+                meeting(h, False)
+        elif looking:
+            col.addSpacing(16)
+            col.addWidget(_label(self._states.SIMILAR_LOOKING, quiet=True))
         col.addStretch(1)
         self.scroll.setWidget(body)
 

@@ -1,6 +1,6 @@
 [project]
 name = "localrecorder"
-version = "0.4.2"
+version = "0.5.0"
 description = "Record your calls and get a transcript. Nothing leaves your PC."
 requires-python = ">=3.11,<3.14"
 dependencies = [
@@ -14,6 +14,12 @@ dependencies = [
 # without them.
 transcribe = [
     "faster-whisper>=1.1",
+    # Brought by faster-whisper, and used directly: M4A (audio.py) and search by meaning
+    # (meaning.py).
+    "av>=12",
+    "onnxruntime>=1.17",
+    "tokenizers>=0.15",
+    "huggingface_hub>=0.20",
 ]
 
 [project.scripts]

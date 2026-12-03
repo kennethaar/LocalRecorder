@@ -2,7 +2,9 @@
 
     <folder>/yyyy-MM-dd HHmmss - <meeting or Recording> - <8 hex>.partial.wav
 
-while recording, then .wav, " - Incomplete.wav" or " - Recovered incomplete.wav".
+while recording, then .wav, " - Incomplete.wav" or " - Recovered incomplete.wav". Once the
+transcript is written it becomes the same name with .m4a (audio.py), which the Windows app
+does not read.
 """
 import datetime
 import re
@@ -42,7 +44,7 @@ def transcript_path(wav: Path, ext: str) -> Path:
 
 
 def is_incomplete(wav: Path) -> bool:
-    return bool(re.search(r" incomplete\.wav$", str(wav), re.I))
+    return bool(re.search(r" incomplete\.(wav|m4a)$", str(wav), re.I))
 
 
 def recording_title(wav: Path) -> tuple[str, str]:
@@ -66,7 +68,7 @@ def rename_recording(wav: Path, title: str) -> Path | None:
     m = re.match(r"^(\d{4}-\d\d-\d\d \d{6}) - .+ - ([0-9A-Fa-f]{8})((?: - (?:Recovered incomplete|Incomplete))?)$", wav.stem, re.I)
     if not m:
         return None
-    new = wav.with_name("%s - %s - %s%s.wav" % (m.group(1), clean_title(title), m.group(2), m.group(3)))
+    new = wav.with_name("%s - %s - %s%s%s" % (m.group(1), clean_title(title), m.group(2), m.group(3), wav.suffix))
     if new == wav:
         return wav
     if new.exists() or any(transcript_path(new, e).exists() for e in ("txt", "srt")):
@@ -84,9 +86,15 @@ def rename_recording(wav: Path, title: str) -> Path | None:
     return new
 
 
+def recordings(folder: Path) -> list[Path]:
+    """Every finished recording in the folder, WAV or M4A."""
+    from .audio import is_recording
+    return [p for p in Path(folder).iterdir() if p.is_file() and is_recording(p)]
+
+
 def recent_recordings(folder: Path, count: int = 10) -> list[Path]:
     try:
-        files = [p for p in Path(folder).glob("*.wav") if not p.name.endswith(".partial.wav")]
+        files = recordings(folder)
     except OSError:
         return []
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:count]

@@ -11,7 +11,9 @@ and why.
 - **The recording format.** One stereo WAV, 48 kHz, 16-bit, left = Others (what the speakers
   played), right = Me (the microphone). File names stay
   `yyyy-MM-dd HHmmss - <name> - <8 hex>.wav`, with `- Incomplete` / `- Recovered incomplete`.
-  So either app can transcribe the other's recordings, and folders can be shared.
+  So either app can transcribe the other's recordings, and folders can be shared. Since 0.5.0
+  a transcribed recording becomes an M4A of the same name (section 9); the Windows app does
+  not read those.
 - **Two channels instead of speaker detection.** This is the core idea, and the research
   (below) shows the best similar projects converged on it too.
 - **Clock-paced output.** Every device runs on its own clock. Output is paced by the PC clock,
@@ -32,9 +34,9 @@ and why.
   false one loses what you promised. The second is worse.
 - **The approved minimal UI** (2026-12-01): a one-button panel that never takes focus, one
   window that turns from Recording saved into Transcribing into Transcript ready, Cancel always
-  visible, a 5-item tray menu, "Meetings are mostly in" instead of Fast/Accurate, the speaker
-  picker beside the mic picker, Tell the others, Only me, and the 4-hour limit with Keep
-  going.
+  visible, a 5-item tray menu, the speaker picker beside the mic picker, Tell the others, Only
+  me, and the 4-hour limit with Keep going. ("Meetings are mostly in" went in 0.5.0: the app
+  picks the model from the language it hears, section 10.)
 
 ## Pushed back on
 
@@ -136,6 +138,51 @@ runs, so writing that file does not work.
   check). For a three-screen app that Krug-style design makes self-evident, this machinery
   costs more than it helps. v0.1 has a one-screen Help. If it turns out to be needed, it can be
   added back.
+
+### 9. Recordings become M4A once transcribed (0.5.0)
+
+A WAV is 700 MB an hour; a long meeting was 1.2 GB. Kept as WAV, a few weeks of meetings fill
+a laptop. The WAV stays while it is needed: it is written as the call happens (crash safety,
+`wav.recover()`), and read by the transcriber. Once the transcript is written, `audio.py`
+encodes an AAC M4A (64 kbit/s stereo, about 50 MB for 105 minutes), checks its length and
+that its end can be read, and only then removes the WAV. Not while it is being transcribed,
+waiting, or open in a transcript window. No setting: the M4A plays on a double-click and in the
+app, so there is nothing to choose. Recordings are never removed after that: deleting a
+meeting by age was weighed (Kenneth, 2026-12-03) and turned down, because losing a meeting you
+later need costs more than the few GB a year of M4A. PyAV, already brought by faster-whisper,
+does the encoding, so there is no ffmpeg to install.
+
+### 10. The speech model is picked from the language (0.5.0)
+
+The setting "Meetings are mostly in English / another language" asked the user something the
+app finds out by itself: it detects the language from the loudest 30 s before writing anything
+down. English goes to large-v3-turbo; any other language to large-v3, which turbo trails
+outside English. The language is found with turbo, so an English meeting loads one model; a
+Norwegian one loads the second after a few seconds. The `Model` key stays in settings.ini,
+unused, so the file still matches the Windows app's.
+
+### 11. Search by meaning, beside the exact words (0.5.0)
+
+Typed words must match exactly, so "doctor" never found "the hospital". A word list would
+never be complete and would need one per language. Instead `meaning.py` uses
+paraphrase-multilingual-MiniLM-L12-v2 (int8 ONNX, 135 MB, runs on onnxruntime and tokenizers,
+which faster-whisper brings). Each transcript is indexed once in the background (about 25 s
+for two hours): every line alone, and every line with its neighbours, since "Yeah." means
+nothing alone. A search scores the stretches and shows those 3.5 standard deviations above the
+rest; of a run of neighbours that all match, only the line that matches best by itself; never
+the neighbours of an exact match. Measured on a real 105-minute call, it was tried against
+multilingual-e5-small and -base: e5 missed doctor → hospital and Norwegian → English, and
+pulled in filler. Exact matches stay first; the rest follow under **Similar** (mockup A,
+2026-12-03), so there is no mode to pick.
+
+### 12. Each side evened out on playback, the file left alone (0.5.0)
+
+A headset microphone was about 6 dB louder than the call and clipped (217 half-seconds at full
+scale in one meeting). The player measures each side's speech level on 800 spots across the
+recording (0.6 s, in the background when the window opens) and turns each to -20 dBFS before
+mixing. The recording is never changed, so nothing is lost if the measure is off. Clipping that
+happened while recording cannot be undone; a lower microphone level in the system settings
+prevents it.
 
 ## Similar projects (researched 2026-12-02)
 

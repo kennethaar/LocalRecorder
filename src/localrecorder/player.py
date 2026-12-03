@@ -1,9 +1,12 @@
 """Plays a recording from any second: both sides mixed, in both ears, so it sounds like the call
-did. The file is read a tenth of a second at a time, so a 4-hour recording starts at once."""
+did. Each side is evened out first, so a loud microphone does not drown out the others; the file
+itself is not changed. It is read a tenth of a second at a time, so a 4-hour recording starts at
+once. WAV or M4A."""
 import threading
-import wave
 
 import numpy as np
+
+from . import audio
 
 BLOCK_SECONDS = 0.1
 
@@ -17,11 +20,15 @@ def speakers(rate):
 class Player:
     def __init__(self, path, output=None):
         self.path = str(path)
-        with wave.open(self.path, "rb") as w:
-            self.rate, self.channels, self.frames = w.getframerate(), w.getnchannels(), w.getnframes()
-            if w.getsampwidth() != 2:
-                raise ValueError("Not a 16-bit recording.")
+        src = audio.open_source(self.path)
+        self.rate, self.frames = src.rate, src.frames
+        src.close()
         self.output = output or (lambda: speakers(self.rate))
+        # (Others, Me): measured as soon as it opens, in the background, so it is ready before
+        # a line is clicked.
+        self.gains = None
+        self._measured = threading.Thread(target=self._measure, daemon=True)
+        self._measured.start()
         self.duration = self.frames / self.rate
         self._pos = 0          # frames
         self._stop = threading.Event()
@@ -72,17 +79,30 @@ class Player:
         except Exception as e:
             self.error = str(e)
 
+    def _measure(self):
+        try:
+            src = audio.open_source(self.path)
+            try:
+                self.gains = audio.side_gains(src)
+            finally:
+                src.close()
+        except Exception:
+            self.gains = (1.0, 1.0)
+
     def _feed(self, out, stop):
         block = int(self.rate * BLOCK_SECONDS)
-        with wave.open(self.path, "rb") as w:
-            w.setpos(self._pos)
+        self._measured.join()
+        src = audio.open_source(self.path)
+        try:
+            g = np.array(self.gains, np.float32)
             while not stop.is_set() and self._pos < self.frames:
-                raw = w.readframes(block)
-                if not raw:
+                x = src.read(self._pos, block)
+                if not len(x):
                     break
-                x = np.frombuffer(raw, "<i2").reshape(-1, self.channels).astype(np.float32) / 32768
-                mix = np.clip(x.sum(axis=1), -1, 1)
+                mix = np.clip(x @ g, -1, 1)
                 out.play(np.stack([mix, mix], axis=1))
                 self._pos += len(x)
+        finally:
+            src.close()
         if self._pos >= self.frames:
             self._pos = self.frames

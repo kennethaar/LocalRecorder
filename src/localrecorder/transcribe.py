@@ -1,6 +1,6 @@
 """The transcriber: writes down a recording on this PC with faster-whisper. Nothing is uploaded.
 
-    python -m localrecorder.transcribe <recording.wav> <out.tsv> [--hint TEXT] [--model NAME]
+    python -m localrecorder.transcribe <recording> <out.tsv> [--hint TEXT] [--model NAME]
 
 The left channel is what the user heard (Others), the right channel their microphone (Me), so
 no speaker detection is needed. Progress goes to stdout, one JSON object per line:
@@ -31,6 +31,8 @@ from . import log
 from .transcript import remove_echo
 
 SAMPLE_RATE = 16000
+FAST_MODEL = "large-v3-turbo"   # English: as good, several times faster
+FULL_MODEL = "large-v3"         # every other language: turbo makes more mistakes there
 BATCH_SIZES = (8, 4, 1)   # pieces of 30 s the speech model works on at once
 
 
@@ -159,28 +161,25 @@ def lowpass(rate, cutoff, taps=127):
 
 
 def read_channels(wav):
-    """(left, right) as float32 mono at 16 kHz. The WAV is read here, in blocks, rather than by
-    an audio library: the format is fixed (this app wrote it), and faster-whisper's own reader
-    breaks whenever PyAV changes its API."""
-    import wave
+    """(left, right) as float32 mono at 16 kHz. The recording (WAV or M4A) is read here, in
+    blocks, rather than by faster-whisper's reader, which breaks whenever PyAV changes its API."""
     import numpy as np
+    from .audio import open_source
 
     left, right = [], []
-    with wave.open(str(wav), "rb") as w:
-        channels, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
-        if width != 2 or channels not in (1, 2):
-            raise ValueError("This is not a recording this app can read (16-bit, stereo).")
+    src = open_source(wav)
+    try:
+        rate = src.rate
         whole = rate % SAMPLE_RATE == 0
         factor = rate // SAMPLE_RATE if whole else 0
         h = lowpass(rate, 0.45 * SAMPLE_RATE) if factor > 1 else None
         tail = np.zeros((0, 2), np.float32)
+        pos = 0
         while True:
-            raw = w.readframes(rate * 60)
-            if not raw:
+            data = src.read(pos, rate * 60)
+            if not len(data):
                 break
-            data = np.frombuffer(raw, "<i2").reshape(-1, channels).astype(np.float32) / 32768.0
-            if channels == 1:
-                data = np.repeat(data, 2, axis=1)
+            pos += len(data)
             if factor == 1:
                 out = data
             elif factor > 1:
@@ -196,6 +195,8 @@ def read_channels(wav):
                 out = np.stack([np.interp(t, np.arange(len(data)), data[:, c]) for c in (0, 1)], 1)
             left.append(out[:, 0].astype(np.float32))
             right.append(out[:, 1].astype(np.float32))
+    finally:
+        src.close()
     if not left:
         return np.zeros(0, np.float32), np.zeros(0, np.float32)
     return np.concatenate(left), np.concatenate(right)
@@ -255,6 +256,12 @@ def rows_of(segments, speaker):
     return rows
 
 
+def model_for(language):
+    """The speech model for the language heard. Picked here, not asked: the language is known
+    after the first seconds anyway."""
+    return FAST_MODEL if language == "en" else FULL_MODEL
+
+
 def thread_count(recording, cpus=None):
     """Every core when no recording runs; half while one does, to leave the PC free for the
     call. The transcriber runs below normal priority either way."""
@@ -281,15 +288,26 @@ def lower_priority():
 
 
 # ------------------------------------------------------------------ main
-def main(wav, out, hint="", model_name="large-v3-turbo", work_dir=None, threads=None):
+def load_model(name, threads):
+    from faster_whisper import WhisperModel
+    path = get_speech_model(name)
+    emit(state="Working", percent=0, step=1, detail="Loading the speech model")
+    t = time.time()
+    model = WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=threads)
+    say("Speech model %s loaded in %.1f s, %d threads" % (name, time.time() - t, threads))
+    return model
+
+
+def main(wav, out, hint="", model_name=None, work_dir=None, threads=None):
+    """model_name: None picks it from the language heard."""
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     # The Xet backend writes the model only when it is complete, so its progress cannot be seen
     # and a slow but healthy download would look stuck. Plain HTTP writes as it goes.
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     lower_priority()
     work_dir = work_dir or Path(out).parent
-    say("=== Transcribing %s with %s ===" % (os.path.basename(wav), model_name))
-    parts = part_paths(wav, work_dir, model_name)
+    say("=== Transcribing %s ===" % os.path.basename(wav))
+    parts = part_paths(wav, work_dir, model_name or "auto")
     saved = {sp: read_part(p) for sp, p in parts.items()}
     if any(saved.values()):
         say("Going on where it stopped: %s already written down" % ", ".join(k for k, v in saved.items() if v))
@@ -309,14 +327,11 @@ def main(wav, out, hint="", model_name="large-v3-turbo", work_dir=None, threads=
                 to_write.remove(sp)
                 saved[sp] = (language or "", [])
     if to_write:
-        from faster_whisper import BatchedInferencePipeline, WhisperModel
-        path = get_speech_model(model_name)
+        from faster_whisper import BatchedInferencePipeline
         threads = threads or thread_count(recording=True)
-        emit(state="Working", percent=0, step=1, detail="Loading the speech model")
-        t = time.time()
-        model = WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=threads)
-        say("Speech model loaded in %.1f s, %d threads" % (time.time() - t, threads))
-        pipe = BatchedInferencePipeline(model)
+        # The language is found with the fast model; a resumed transcript knows it already.
+        loaded = model_name or (model_for(language) if language else FAST_MODEL)
+        model = load_model(loaded, threads)
         if language is None:
             emit(state="Working", percent=0, step=2, detail="Finding the language")
             sample = language_sample(left, right)
@@ -325,6 +340,11 @@ def main(wav, out, hint="", model_name="large-v3-turbo", work_dir=None, threads=
             except Exception:
                 language = model.transcribe(sample, beam_size=1)[1].language
             say("Language: %s" % language)
+        wanted = model_name or model_for(language)
+        if wanted != loaded:
+            del model
+            model = load_model(wanted, threads)
+        pipe = BatchedInferencePipeline(model)
 
         share = 100 / len(to_write)
         for i, sp in enumerate(to_write):
@@ -375,7 +395,7 @@ def cli(argv=None):
     p.add_argument("wav")
     p.add_argument("out")
     p.add_argument("--hint", default="")
-    p.add_argument("--model", default="large-v3-turbo")
+    p.add_argument("--model", default=None, help="a speech model; picked from the language when left out")
     p.add_argument("--threads", type=int, default=0)
     a = p.parse_args(argv)
     try:

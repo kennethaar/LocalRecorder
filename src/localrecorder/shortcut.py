@@ -30,6 +30,11 @@ def key_code(text: str) -> int:
     return code
 
 
+def available() -> bool:
+    """False where the app cannot set up the shortcut, so it is not offered."""
+    return sys.platform != "win32"
+
+
 def toggle_command() -> list[str]:
     launcher = os.environ.get("LOCALRECORDER_LAUNCHER")
     return ([launcher] if launcher else [sys.executable, "-m", "localrecorder"]) + ["toggle"]

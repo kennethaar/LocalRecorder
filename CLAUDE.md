@@ -13,7 +13,10 @@ was made and what it replaced. Do not reopen a decision there without a new reas
 - `capture.py`: the capture helper (child process). Mic + speaker loopback via SoundCard →
   one stereo `.partial.wav`. JSON lines on stdout, `stop` (or EOF) on stdin.
 - `transcribe.py`: the transcriber (child process). faster-whisper, resumable parts.
-- `transcript.py`: rows → `.txt`/`.srt`, echo removal. Pure.
+- `transcript.py`: rows → `.txt`/`.srt`, echo removal, exact search. Pure.
+- `audio.py`: reads WAV or M4A, evens out the sides for playback, shrinks a transcribed WAV to
+  M4A (`python -m localrecorder.audio shrink`, a child process).
+- `meaning.py`: search by meaning (an ONNX sentence model, one background thread).
 - `states.py`: every word the panel, window and tray show, per state. Pure.
 - `windows.py`: Panel, Notice (the recording window), SettingsDialog, Welcome.
 - `naming.py`, `wav.py`, `txqueue.py`, `settings.py`, `devices.py`, `instance.py`,
@@ -23,7 +26,8 @@ was made and what it replaced. Do not reopen a decision there without a new reas
 
 Contracts that must not drift:
 - WAV: 44-byte header, 48 kHz, 16-bit, stereo, left = Others, right = Me. Same as the Windows
-  app; `wav.recover()` depends on the layout.
+  app; `wav.recover()` depends on the layout. Once transcribed it becomes an M4A (AAC, same
+  name, same sides); see DESIGN.md section 9.
 - File names: `naming.py`, same scheme as the Windows app.
 - Capture and transcriber messages: the JSON keys documented at the top of each module, read
   in `app.py`.
@@ -58,6 +62,7 @@ one `- Topic: plain sentence.` item per change.
   Kenneth pick. The current screens follow the design he approved on 2026-12-01.
 - The panel never takes focus and cannot be closed while recording.
 - Recording is always visible; never start one silently.
-- Never delete or overwrite a recording. Transcripts may be rewritten.
+- Never delete or overwrite a recording. Transcripts may be rewritten. The one exception: a
+  transcribed WAV is replaced by its M4A, and only after the M4A has been checked.
 - Notifications only for errors that need the user, and completion.
 - Offer only what works: no setting that does nothing on this platform.

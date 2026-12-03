@@ -301,7 +301,7 @@ wheels = [
 
 [[package]]
 name = "localrecorder"
-version = "0.4.2"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -312,7 +312,12 @@ dependencies = [
 
 [package.optional-dependencies]
 transcribe = [
+    { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "av", version = "19.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "faster-whisper" },
+    { name = "huggingface-hub" },
+    { name = "onnxruntime" },
+    { name = "tokenizers" },
 ]
 
 [package.dev-dependencies]
@@ -322,10 +327,14 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "av", marker = "extra == 'transcribe'", specifier = ">=12" },
     { name = "faster-whisper", marker = "extra == 'transcribe'", specifier = ">=1.1" },
+    { name = "huggingface-hub", marker = "extra == 'transcribe'", specifier = ">=0.20" },
     { name = "numpy", specifier = ">=1.26" },
+    { name = "onnxruntime", marker = "extra == 'transcribe'", specifier = ">=1.17" },
     { name = "pyside6-essentials", specifier = ">=6.7" },
     { name = "soundcard", specifier = ">=0.4.4" },
+    { name = "tokenizers", marker = "extra == 'transcribe'", specifier = ">=0.15" },
 ]
 provides-extras = ["transcribe"]
 

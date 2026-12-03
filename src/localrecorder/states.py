@@ -15,10 +15,11 @@ class Lines:
 
 
 def panel_lines(state: str, shortcut: str) -> Lines:
+    """shortcut: "" where the app cannot set one up, so none is offered."""
     if state == "Ready":
-        return Lines("Ready to record", "Or press " + shortcut)
+        return Lines("Ready to record", "Or press " + shortcut if shortcut else "")
     if state == "Starting":
-        return Lines("Starting...", "Stop: " + shortcut, "Stop")
+        return Lines("Starting...", "Stop: " + shortcut if shortcut else "", "Stop")
     if state == "Saving":
         return Lines("Saving...", "Keep the app open until it is saved.", "Stop")
     return Lines(state)
@@ -44,7 +45,7 @@ def recording_lines(elapsed: str, shortcut: str, phase: str, stop_at: int = LIMI
         return Lines(status, "Goes on in a new part: a file holds 5 hours", "Stop")
     if phase == "Again":
         return Lines(status, "Started again: the last part stopped early", "Stop")
-    return Lines(status, "Stop: " + shortcut, "Stop")
+    return Lines(status, "Stop: " + shortcut if shortcut else "", "Stop")
 
 
 def limit_step(minutes: float, stop_at: int, warned: bool) -> str:
@@ -67,7 +68,6 @@ def elapsed_text(seconds: float) -> str:
 class View:
     heading: str
     primary: str
-    again: bool = False
 
 
 def notice_view(kind: str, tx: str) -> View:
@@ -77,7 +77,7 @@ def notice_view(kind: str, tx: str) -> View:
     if tx == "busy":
         return View("Transcribing", "Cancel")
     if tx == "ready":
-        return View("Transcript ready", "Open transcript", True)
+        return View("Transcript ready", "Open transcript")
     if tx == "failed":
         return View("Transcription failed", "Try again")
     return View("Recording saved, but incomplete" if kind == "Incomplete" else "Recording saved", "Transcribe")
@@ -132,15 +132,37 @@ def match_count(index: int, total: int, query: str) -> str:
     return "%d of %d" % (index + 1, total)
 
 
-def search_summary(query: str, lines: int, meetings: int) -> str:
+def search_summary(query: str, lines: int, meetings: int, similar: int = 0) -> str:
+    """similar: lines found by meaning, listed after the exact ones under SIMILAR_HEADING."""
     if not query.strip():
         return "Type a word or two from the meeting."
     if not lines:
+        if similar:
+            return "%d line%s that may be about it" % (similar, "" if similar == 1 else "s")
         return "No transcript has all of these words."
-    return "%d line%s in %d meeting%s" % (lines, "" if lines == 1 else "s", meetings, "" if meetings == 1 else "s")
+    text = "%d line%s in %d meeting%s" % (lines, "" if lines == 1 else "s", meetings, "" if meetings == 1 else "s")
+    return text + (", and %d that may be about it" % similar if similar else "")
 
 
-MODEL_CHOICES = ("English - faster", "Another language - 3 times slower")
-MODEL_NOTE = "Written down on this PC: private, but slower."
-TRAY_TOAST = ("Local Recorder is still running",
-              "It records your calls from the tray.\nClick the tray icon to open it.")
+SIMILAR_HEADING = "Similar"
+SIMILAR_LOOKING = "Looking for lines that may be about it..."
+
+
+TRAY_TOAST = ("Local Recorder", "Still running in the tray.")
+
+
+def help_html(version: str, shortcut: str) -> str:
+    """The Help window. shortcut: "" where there is none."""
+    press = " Or press <b>%s</b>." % shortcut if shortcut else ""
+    again = "Press it again, or Stop." if shortcut else "Click Stop."
+    return (
+        "<b>Local Recorder %s</b><p>Record your calls. Get a transcript. "
+        "Nothing leaves your PC, so transcripts take a while.</p>"
+        "<ol><li>Join a call: recording starts by itself (Discard if you do not want it).%s</li><li>%s</li>"
+        "<li>The transcript is written for you. Open transcript when it is ready, and click "
+        "any line to hear the call from there. Space plays and pauses.</li></ol>"
+        "<p><b>Search</b> in this menu finds words in every transcript; Ctrl+F searches the one you have open.</p>"
+        "<p><b>Others</b> is what your speakers played, <b>Me</b> is your microphone. "
+        "A bar stays empty while someone talks? Pick the right device in Settings.</p>"
+        "<p>The others are not told automatically: click <b>Tell the others</b> on the panel.</p>"
+    ) % (version, press, again)

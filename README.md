@@ -10,7 +10,11 @@ Record your calls. Get a transcript. Nothing leaves your PC.
    any line to hear the call from there.
 
 **Looking for something said?** **Search** in the tray menu searches every transcript, and
-the box at the top of a transcript (Ctrl+F) searches that one.
+the box at the top of a transcript (Ctrl+F) searches that one. Search also lists lines that
+mean the same, under **Similar**: *doctor* finds "emails from the hospital", in any language.
+
+Once its transcript is written, a recording becomes an M4A: about 30 MB an hour instead of
+700 MB.
 
 ## Who said what
 
@@ -40,8 +44,9 @@ Put this folder somewhere it can stay and run `./localrecorder` (Linux) or doubl
 `localrecorder.cmd` (Windows).
 
 No admin rights needed. The first start gets a private Python and the app's libraries (a few
-minutes). The first transcript downloads the speech model (1.6 GB, or 3 GB for "another
-language"), once. On KDE Plasma the shortcut is set up for you; elsewhere bind
+minutes). The first transcript downloads the speech model (1.6 GB, and 3 GB more the first
+time a meeting is not in English) and the search model (135 MB), once. On KDE Plasma the
+shortcut is set up for you; elsewhere bind
 `./localrecorder toggle` to a key.
 
 Linux with PipeWire or PulseAudio. openSUSE needs `libgthread-2_0-0` for Qt

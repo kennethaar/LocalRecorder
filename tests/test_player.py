@@ -70,8 +70,9 @@ def test_play_from_a_line_plays_both_sides_from_that_second(tmp_path):
     pl.pause()
     first = out.got[0]
     assert first.shape[1] == 2                                   # stereo out
-    # Second 2: Others 0.125, Me 0.125 → both heard, mixed, in both ears.
-    assert abs(first[0, 0] - 0.25) < 0.002 and abs(first[0, 1] - 0.25) < 0.002
+    # Second 2: Others 0.125, Me 0.125 → both heard, each at its evened-out level, in both ears.
+    want = 0.125 * pl.gains[0] + 0.125 * pl.gains[1]
+    assert abs(first[0, 0] - want) < 0.002 and abs(first[0, 1] - want) < 0.002
     assert 1.1 < pl.position < 1.6
     assert not pl.playing
 
@@ -162,3 +163,32 @@ def test_searching_all_meetings_groups_hits_by_meeting_newest_first(tmp_path):
     assert [(h.wav, [i for i, _ in h.lines]) for h in hits] == [(new, [0, 1]), (old, [0])]
     assert hits[0].lines[1][1].text == "Yes, the budget, report on Thursday."
     assert transcript.search_folder(tmp_path, "") == []
+
+
+def test_a_loud_me_and_quiet_others_play_about_equally_loud(tmp_path):
+    """The microphone is often much louder than the call: each side is evened out on playback.
+    The recording itself is not changed."""
+    rate = 48000
+    t = np.arange(rate * 2) / rate
+    tone = np.sin(2 * np.pi * 300 * t)
+    left = np.concatenate([np.zeros_like(tone), 0.03 * tone])     # Others, quiet, in seconds 2-4
+    right = np.concatenate([0.6 * tone, np.zeros_like(tone)])     # Me, loud, in seconds 0-2
+    p = tmp_path / "r.wav"
+    with pywave.open(str(p), "wb") as w:
+        w.setnchannels(2), w.setsampwidth(2), w.setframerate(rate)
+        w.writeframes((np.stack([left, right], 1) * 32767).astype("<i2").tobytes())
+    before = p.read_bytes()
+
+    def level(start):
+        out = FakeOut()
+        pl = Player(p, output=lambda: out)
+        pl.play(start)
+        time.sleep(0.4)
+        pl.pause()
+        x = np.concatenate(out.got)[:, 0]
+        return float(np.sqrt(np.mean(np.square(x))))
+
+    me, others = level(0.5), level(2.5)
+    assert 10 ** (-3 / 20) < me / others < 10 ** (3 / 20)        # within 3 dB, not 26 dB apart
+    assert 0.03 < me < 0.5                                         # a normal level, not silent or clipped
+    assert p.read_bytes() == before

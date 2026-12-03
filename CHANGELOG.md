@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.0 - 2026-12-03
+
+- Search: lines that mean the same as the words typed are listed after the exact matches,
+  under Similar ("doctor" finds "emails from the hospital", in any language). A 135 MB model
+  is downloaded once; each transcript is readied in the background.
+- Recordings: once its transcript is written, a recording becomes an M4A, about 20 times
+  smaller (1.2 GB to 50 MB for 105 minutes). The WAV goes only after the M4A is checked.
+  Earlier transcribed recordings are shrunk too, one at a time.
+- Playback: each side is evened out, so a loud microphone no longer drowns out the others.
+  The recording itself is not changed.
+- Transcribe: the speech model is picked from the language heard: English gets the fast
+  one, any other language the full one.
+- Settings: the language choice is gone (the app decides). With Only me, the speakers row is
+  hidden instead of greyed out. The shortcut row shows only where the shortcut works (not
+  yet on Windows), and so does the panel hint.
+- Transcribe again: moved from the recording window to the transcript window, where a poor
+  transcript is noticed.
+- Help: says that nothing leaves your PC, so transcripts take a while.
+- Tray: the first-close message is one line, Still running in the tray.
+
 ## 0.4.2 - 2026-12-03
 
 - Transcribe: on Windows the transcriber now really runs below normal priority, so a call or

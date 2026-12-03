@@ -28,7 +28,7 @@ def test_recording_window_says_what_it_is_doing():
     assert (states.notice_view("Saved", "queued").heading, states.notice_view("Saved", "queued").primary) == ("Waiting to transcribe", "Cancel")
     assert states.notice_view("Saved", "busy").primary == "Cancel"
     v = states.notice_view("Saved", "ready")
-    assert (v.heading, v.primary, v.again) == ("Transcript ready", "Open transcript", True)
+    assert (v.heading, v.primary) == ("Transcript ready", "Open transcript")
     assert states.notice_view("Saved", "failed").primary == "Try again"
 
 
@@ -68,11 +68,17 @@ def test_search_summary():
     assert states.search_summary("budget", 5, 3) == "5 lines in 3 meetings"
 
 
-def test_language_choice_promises_no_time_and_says_local_is_private_but_slower():
-    assert states.MODEL_CHOICES == ("English - faster", "Another language - 3 times slower")
-    assert states.MODEL_NOTE == "Written down on this PC: private, but slower."
-
-
 def test_first_close_says_the_app_is_still_in_the_tray():
-    assert states.TRAY_TOAST == ("Local Recorder is still running",
-                                 "It records your calls from the tray.\nClick the tray icon to open it.")
+    assert states.TRAY_TOAST == ("Local Recorder", "Still running in the tray.")
+
+
+def test_without_a_working_shortcut_the_panel_offers_none():
+    assert states.panel_lines("Ready", "").hint == ""
+    assert states.panel_lines("Starting", "").hint == ""
+    assert states.recording_lines("00:00:05", "", "").hint == ""
+
+
+def test_help_says_local_is_private_but_slow_and_names_the_shortcut_only_when_it_works():
+    assert "Nothing leaves your PC, so transcripts take a while." in states.help_html("0.5.0", "")
+    assert "Ctrl+Alt+R" not in states.help_html("0.5.0", "")
+    assert "Ctrl+Alt+R" in states.help_html("0.5.0", "Ctrl+Alt+R")

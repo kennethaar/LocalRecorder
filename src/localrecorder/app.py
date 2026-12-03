@@ -13,7 +13,7 @@ from PySide6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QI
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QSystemTrayIcon
 
-from . import APP_NAME, VERSION, detect, instance, log, naming, shortcut, states, transcript, wav
+from . import APP_NAME, VERSION, audio, detect, instance, log, meaning, naming, shortcut, states, transcript, wav
 from .paths import app_dir, log_path
 from .settings import Settings
 from .txqueue import Queue
@@ -68,6 +68,9 @@ class App(QObject):
         self.tx_done = False
         self.tx_rename = ""         # a name given with Rename while transcribing; applied when it ends
         self.tx_tsv = app_dir() / "transcribe.tsv"
+        self.shrinking = None       # the helper turning a transcribed WAV into an M4A
+        self.shrink_wav = ""
+        self.shrink_failed = set()  # tried again only at the next start
         self.queue = Queue(app_dir() / "queue.json")
         self.notice_wav = ""
         self.players = {}           # wav -> its open transcript window
@@ -83,7 +86,6 @@ class App(QObject):
         self.notice = Notice()
         self.notice.primary.connect(self.notice_primary)
         self.notice.show_file.connect(lambda: show_in_folder(self.notice_wav))
-        self.notice.again.connect(self.transcribe_again)
         self.notice.rename.connect(lambda: self.rename(self.notice_wav))
         self.notice.closed.connect(self.tell_tray)
 
@@ -109,22 +111,29 @@ class App(QObject):
         if self.queue.waiting:
             say("Going on with %d recording(s) to transcribe" % len(self.queue.waiting))
             QTimer.singleShot(5000, self.transcribe_next)
+        QTimer.singleShot(15000, self.shrink_next)   # WAVs left from before, one at a time
+        QTimer.singleShot(20000, self.index_meaning)
         if first:
             QTimer.singleShot(0, self.welcome)
         self.show_state()
         self.panel.show_at(self.s.x, self.s.y)
 
     # ------------------------------------------------------------ first start, settings
+    def keys(self):
+        """The shortcut as the screens show it: "" where it cannot be set up."""
+        return self.s.shortcut if shortcut.available() else ""
+
     def welcome(self):
-        w = Welcome(self.s.shortcut)
+        w = Welcome(self.keys())
         w.exec()
         self.s.only_me = w.only_me
         self.s.save()
         say("First start: record %s" % ("only me" if w.only_me else "me and the others"))
         if detect.autostart_supported():
             detect.set_autostart(True)   # calls are recorded only while the app runs
-        ok, text = shortcut.register(self.s.shortcut)
-        say("Shortcut %s: %s" % (self.s.shortcut, text))
+        if shortcut.available():
+            ok, text = shortcut.register(self.s.shortcut)
+            say("Shortcut %s: %s" % (self.s.shortcut, text))
 
     def settings(self):
         d = SettingsDialog(self.s, recording=self.state in ("Recording", "Starting"))
@@ -136,9 +145,9 @@ class App(QObject):
             if detect.autostart_supported() and d.autostart is not None:
                 detect.set_autostart(d.autostart.isChecked())
             self.s.save()
-            say("Settings saved: folder %s, %s, mic %s, speakers %s, model %s" % (
+            say("Settings saved: folder %s, %s, mic %s, speakers %s" % (
                 self.s.folder, "only me" if self.s.only_me else "me and the others",
-                self.s.microphone_name or "default", self.s.speakers_name or "all", self.s.model))
+                self.s.microphone_name or "default", self.s.speakers_name or "all"))
             self.show_state()
 
     def remember_place(self, x, y):
@@ -427,12 +436,12 @@ class App(QObject):
     def show_state(self):
         if self.state == "Recording":
             el = states.elapsed_text(time.monotonic() - (self.session_start or time.monotonic()))
-            v = states.recording_lines(el, self.s.shortcut, self.phase, self.stop_at, self.call_app,
+            v = states.recording_lines(el, self.keys(), self.phase, self.stop_at, self.call_app,
                                        max(0, round(self.ends_at - time.monotonic())))
             self.tray.setToolTip("%s\nRecording: %s" % (APP_NAME, el))
             self.tray.setIcon(self.icons["recording"])
         else:
-            v = states.panel_lines(self.state, self.s.shortcut)
+            v = states.panel_lines(self.state, self.keys())
             line = states.tray_status(self.tx_state == "Working", self.tx_step, self.tx_percent)
             self.tray.setToolTip(APP_NAME + ("\n" + line if line else ""))
             self.tray.setIcon(self.icons["recording"] if self.state in ("Starting", "Saving") else
@@ -514,7 +523,7 @@ class App(QObject):
             line = "Number %d in line. It starts by itself." % (self.queue.waiting.index(wav) + 1)
         elif tx == "failed":
             line = self.tx_error
-        self.notice.show_view(v.heading, name, when, True, v.primary, v.again, line, percent)
+        self.notice.show_view(v.heading, name, when, True, v.primary, line, percent)
 
     def notice_primary(self):
         wav = self.notice_wav
@@ -568,16 +577,19 @@ class App(QObject):
             return
         name, when = naming.recording_title(Path(wav))
         title = "%s \u00b7 %s" % (name, when) if when else name
-        win = TranscriptWindow(title, segs, player, lambda: self.state not in ("Recording", "Starting", "Saving"), open_text)
+        win = TranscriptWindow(title, segs, player, lambda: self.state not in ("Recording", "Starting", "Saving"), open_text,
+                               lambda: self.transcribe_again(wav))
         self.players[wav] = win
+        win.closed.connect(lambda: QTimer.singleShot(1000, self.shrink_next))
         win.show()
         if line >= 0:
             win.find_and_play(query, line)
         say("Transcript player opened: %s (%d lines)" % (wav, len(segs)))
 
-    def transcribe_again(self):
+    def transcribe_again(self, wav):
         if QMessageBox.question(None, "Transcribe again", "Make a new transcript? It replaces the one you have now.") == QMessageBox.StandardButton.Yes:
-            self.start_checked(self.notice_wav)
+            self.start_checked(wav)
+            self.open_notice(wav)
 
     def start_checked(self, wav, auto=False):
         if not Path(wav).exists():
@@ -599,11 +611,11 @@ class App(QObject):
         self.tx_wav, self.tx_state, self.tx_step, self.tx_percent = wav, "Working", 1, 0
         self.tx_download, self.tx_error, self.tx_started = "", "", time.monotonic()
         self.tx_rename = ""
-        say("Transcribe %s with %s" % (wav, self.s.model))
+        say("Transcribe %s" % wav)
         self.tx = QProcess(self)
         self.tx.readyReadStandardOutput.connect(self.transcribe_output)
         self.tx.finished.connect(self.transcribe_finished)
-        self.tx.start(child_python()[0], child_python()[1:] + ["localrecorder.transcribe", wav, str(self.tx_tsv), "--hint", hint, "--model", self.s.model,
+        self.tx.start(child_python()[0], child_python()[1:] + ["localrecorder.transcribe", wav, str(self.tx_tsv), "--hint", hint,
                        "--threads", str(thread_count(recording=self.state != "Ready"))])
         self.save_queue()
         self.show_state()
@@ -655,6 +667,8 @@ class App(QObject):
         self.show_state()
         self.update_notice()
         QTimer.singleShot(0, self.transcribe_next)
+        QTimer.singleShot(1000, self.shrink_next)
+        self.index_meaning()
 
     def stop_transcriber(self):
         proc, self.tx = self.tx, None
@@ -666,6 +680,67 @@ class App(QObject):
             proc.deleteLater()
             self.apply_tx_rename(self.tx_wav)
         self.show_state()
+
+    def index_meaning(self):
+        """Readies new transcripts for search by meaning, in the background (meaning.py)."""
+        folder = Path(self.s.folder)
+
+        def run():
+            try:
+                done = meaning.index_folder(folder)
+                if done:
+                    say("Ready for search by meaning: %d transcript(s)" % done)
+            except Exception as e:
+                say("Search by meaning not ready: %r" % e)
+        meaning.submit(run)
+
+    # ------------------------------------------------------------ shrinking to M4A
+    def in_use(self):
+        """Recordings not to touch: being transcribed or waiting for it, or open."""
+        used = set(self.queue.waiting) | {w for w, win in self.players.items() if win.isVisible()}
+        if self.tx_state == "Working":
+            used.add(self.tx_wav)
+        return used
+
+    def shrink_next(self):
+        """A transcribed WAV becomes an M4A, about 20 times smaller. One at a time, in a helper at
+        low priority; the WAV goes only once the M4A has been checked."""
+        if self.shrinking is not None:
+            return
+        todo = audio.waiting_to_shrink(Path(self.s.folder), self.in_use() | self.shrink_failed)
+        if not todo:
+            return
+        self.shrink_wav = str(todo[0])
+        self.shrink_size = todo[0].stat().st_size
+        self.shrinking = QProcess(self)
+        self.shrinking.finished.connect(self.shrink_finished)
+        self.shrinking.start(child_python()[0], child_python()[1:] + ["localrecorder.audio", "shrink", self.shrink_wav])
+
+    def shrink_finished(self, code, _status):
+        proc, self.shrinking = self.shrinking, None
+        out = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace").strip().splitlines()
+        err = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
+        proc.deleteLater()
+        try:
+            msg = json.loads(out[-1]) if out else {}
+        except ValueError:
+            msg = {}
+        wav = self.shrink_wav
+        if msg.get("state") != "Done":
+            say("Could not shrink %s, kept as WAV: %s %s" % (wav, msg.get("detail", "exit %s" % code), err[-500:]))
+            self.shrink_failed.add(wav)
+            QTimer.singleShot(1000, self.shrink_next)
+            return
+        new = msg["path"]
+        say("Shrunk to M4A: %s (%d MB to %d MB)" % (new, self.shrink_size // 2**20, Path(new).stat().st_size // 2**20))
+        if self.s.latest == wav:
+            self.s.latest = new
+            self.s.save()
+        if self.notice_wav == wav:
+            self.notice_wav = new
+            self.update_notice()
+        self.players.pop(wav, None)
+        QTimer.singleShot(1000, self.shrink_next)
 
     def transcribe_next(self):
         if self.tx_state == "Working":
@@ -713,16 +788,7 @@ class App(QObject):
                 self.panel.hide()
 
     def help(self):
-        QMessageBox.about(None, APP_NAME, (
-            "<b>%s %s</b><p>Record your calls. Get a transcript. Nothing leaves your PC.</p>"
-            "<ol><li>Join a call: recording starts by itself (Discard if you do not want it). Or press <b>%s</b>.</li><li>Press it again, or Stop.</li>"
-            "<li>The transcript is written for you. Open transcript when it is ready, and click "
-            "any line to hear the call from there. Space plays and pauses.</li></ol>"
-            "<p><b>Search</b> in this menu finds words in every transcript; Ctrl+F searches the one you have open.</p>"
-            "<p><b>Others</b> is what your speakers played, <b>Me</b> is your microphone. "
-            "A bar stays empty while someone talks? Pick the right device in Settings.</p>"
-            "<p>The others are not told automatically: click <b>Tell the others</b> on the panel.</p>")
-            % (APP_NAME, VERSION, self.s.shortcut))
+        QMessageBox.about(None, APP_NAME, states.help_html(VERSION, self.keys()))
 
     def command(self, cmd):
         say("Command: %s" % cmd)

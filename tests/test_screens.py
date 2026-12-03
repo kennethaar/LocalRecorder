@@ -23,7 +23,7 @@ def test_recording_window_is_kept_on_screen_where_the_panel_was():
     app = _app()
     screen = QGuiApplication.primaryScreen().availableGeometry()
     w = Notice()
-    w.show_view("Transcript ready", "Recording", "Thursday", True, "Open transcript", True)
+    w.show_view("Transcript ready", "Recording", "Thursday", True, "Open transcript")
     w.show_at(screen.right() - 50, screen.bottom() - 50)
     app.processEvents()
     assert _inside(w)
@@ -35,10 +35,87 @@ def test_recording_window_stays_on_screen_when_it_grows():
     app = _app()
     screen = QGuiApplication.primaryScreen().availableGeometry()
     w = Notice()
-    w.show_view("Transcribing", "Recording", "", True, "Cancel", False)
+    w.show_view("Transcribing", "Recording", "", True, "Cancel")
     w.show_at(screen.left() + 10, screen.bottom() - w.height() - 10)
     app.processEvents()
     w.show_view("Transcript ready", "Recording", "Thursday\nThe file was incomplete.", True,
-                "Open transcript", True, "A longer line\nover\nseveral\nrows", 50)
+                "Open transcript", "A longer line\nover\nseveral\nrows", 50)
     app.processEvents()
     assert _inside(w)
+
+
+def _texts(widget):
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+    return [w.text() for w in widget.findChildren(QLabel) + widget.findChildren(QAbstractButton) if w.isVisibleTo(widget)]
+
+
+def test_recording_window_offers_no_transcribe_again():
+    from localrecorder.windows import Notice
+    _app()
+    w = Notice()
+    w.show_view("Transcript ready", "Recording", "Thursday", True, "Open transcript")
+    assert not any("Transcribe again" in t for t in _texts(w))
+
+
+def test_transcript_window_offers_transcribe_again(tmp_path):
+    from localrecorder import transcript
+    from localrecorder.windows import TranscriptWindow
+
+    class Silent:
+        duration, position, playing, error = 10.0, 0.0, False, ""
+
+        def pause(self):
+            pass
+    _app()
+    segs = transcript.parse_rows(["0.0	2.0	Me	Hello there."])
+    w = TranscriptWindow("Recording", segs, Silent(), lambda: True, lambda: None, lambda: None)
+    assert any("Transcribe again" in t for t in _texts(w))
+    w.close()
+
+
+def _settings(monkeypatch, **kw):
+    from localrecorder import devices, shortcut
+    from localrecorder.settings import Settings
+    from localrecorder.windows import SettingsDialog
+
+    class NoMeter:
+        def __init__(self, *a):
+            pass
+
+        def take(self):
+            return 0
+
+        def close(self):
+            pass
+    monkeypatch.setattr(devices, "speakers", lambda: [])
+    monkeypatch.setattr(devices, "microphones", lambda: [])
+    monkeypatch.setattr(devices, "Meter", NoMeter)
+    monkeypatch.setattr(shortcut, "available", lambda: kw.get("shortcut", True))
+    _app()
+    s = Settings.load()
+    s.only_me = kw.get("only_me", False)
+    return SettingsDialog(s)
+
+
+def test_settings_has_no_language_choice(monkeypatch):
+    d = _settings(monkeypatch)
+    assert not any("Meetings are mostly in" in t for t in _texts(d))
+    d.reject()
+
+
+def test_only_me_hides_the_others_device_instead_of_greying_it(monkeypatch):
+    d = _settings(monkeypatch, only_me=True)
+    assert not any(t.startswith("Others") for t in _texts(d))
+    assert not d.speakers.isVisibleTo(d)
+    d.record.setCurrentIndex(0)
+    assert d.speakers.isVisibleTo(d) and any(t.startswith("Others") for t in _texts(d))
+    d.reject()
+
+
+def test_settings_offers_the_shortcut_only_where_it_works(monkeypatch):
+    d = _settings(monkeypatch, shortcut=False)
+    assert not any("Shortcut" in t for t in _texts(d))
+    d.reject()
+    d = _settings(monkeypatch, shortcut=True)
+    assert any("Shortcut" in t for t in _texts(d))
+    d.reject()

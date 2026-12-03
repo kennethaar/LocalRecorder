@@ -19,7 +19,7 @@ class Settings:
     speakers: str = ""          # device id, "" = every speaker and headset
     speakers_name: str = ""
     only_me: bool = False
-    model: str = "large-v3-turbo"
+    model: str = "large-v3-turbo"   # kept for the Windows app's settings.ini; the language picks the model now
     detect: bool = True         # record when a call starts
     x: int = -1                 # the panel's place; -1 = not placed yet
     y: int = -1
