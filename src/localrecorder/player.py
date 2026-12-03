@@ -68,6 +68,12 @@ class Player:
             t.join(2)
         self._thread = None
 
+    def let_go(self):
+        """Stops and closes the file, so it can be renamed (Windows will not rename an open
+        file). Playing again opens it at self.path."""
+        self.pause()
+        self._measured.join()
+
     def _run(self, stop):
         try:
             out = self.output()

@@ -361,6 +361,9 @@ class App(QObject):
             say("Rename to '%s' when the transcript is done" % self.tx_rename)
             self.update_notice()
             return
+        win = self.players.get(wav)
+        if win is not None:
+            win.player.let_go()   # Windows will not rename a file that is open
         self.rename_file(wav, title)
 
     def rename_file(self, wav, title):
@@ -377,6 +380,12 @@ class App(QObject):
             self.s.save()
         if self.notice_wav == wav:
             self.notice_wav = str(new)
+        win = self.players.pop(wav, None)
+        if win is not None:
+            self.players[str(new)] = win
+            win.wav = win.player.path = str(new)
+            name, when = naming.recording_title(new)
+            win.set_title("%s · %s" % (name, when) if when else name)
         self.update_notice()
         return str(new)
 
@@ -495,6 +504,10 @@ class App(QObject):
         return "ready" if naming.transcript_path(Path(wav), "txt").exists() else ""
 
     def open_notice(self, wav, x=-1, y=-1, note=""):
+        """The recording window; for a recording with a transcript, the transcript window."""
+        if self.notice_tx(wav) == "ready":
+            self.open_player(wav)
+            return
         self.notice_wav = wav
         self.notice_note = note
         self.update_notice()
@@ -505,6 +518,14 @@ class App(QObject):
         if not wav:
             return
         tx = self.notice_tx(wav)
+        if tx == "ready":
+            # Done: the transcript window takes the recording window's place. Not during
+            # another call; then only the tray message says it is ready.
+            shown = self.notice.isVisible()
+            self.notice.hide()
+            if shown and self.state not in ("Recording", "Starting", "Saving"):
+                self.open_player(wav, fresh=True)
+            return
         kind = "Incomplete" if naming.is_incomplete(Path(wav)) else "Saved"
         v = states.notice_view(kind, tx)
         name, when = naming.recording_title(Path(wav))
@@ -537,7 +558,7 @@ class App(QObject):
             self.stop_transcriber()
             self.save_queue()   # cancelled: not picked up again after a restart
             QTimer.singleShot(0, self.transcribe_next)
-        elif tx == "ready":
+        elif tx == "ready":   # done the moment it was clicked
             self.open_player(wav)
         else:
             self.start_checked(wav)
@@ -555,13 +576,16 @@ class App(QObject):
         win.activateWindow()
         win.box.setFocus()
 
-    def open_player(self, wav, query="", line=-1):
+    def open_player(self, wav, query="", line=-1, fresh=False):
         """The transcript to read, search and listen to; from Search recordings, at that line
         with the same words marked. Without its .srt (made by another tool), the text file opens
-        instead."""
-        txt = naming.transcript_path(Path(wav), "txt")
-        open_text = lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(txt)))
+        instead. fresh: a new transcript was just written, so an open window is opened again."""
+        txt = lambda w: naming.transcript_path(Path(w), "txt")
+        open_text = lambda w=wav: QDesktopServices.openUrl(QUrl.fromLocalFile(str(txt(w))))
         win = self.players.get(wav)
+        if fresh and win is not None and win.isVisible():
+            win.close()
+            win = None
         if win is not None and win.isVisible():
             win.raise_()
             win.activateWindow()
@@ -577,8 +601,11 @@ class App(QObject):
             return
         name, when = naming.recording_title(Path(wav))
         title = "%s \u00b7 %s" % (name, when) if when else name
-        win = TranscriptWindow(title, segs, player, lambda: self.state not in ("Recording", "Starting", "Saving"), open_text,
-                               lambda: self.transcribe_again(wav))
+        # The window's recording may be renamed while it is open: each link asks for win.wav.
+        win = TranscriptWindow(title, segs, player, lambda: self.state not in ("Recording", "Starting", "Saving"),
+                               lambda: open_text(win.wav), lambda: self.transcribe_again(win.wav),
+                               lambda: self.rename(win.wav), lambda: show_in_folder(win.wav))
+        win.wav = wav
         self.players[wav] = win
         win.closed.connect(lambda: QTimer.singleShot(1000, self.shrink_next))
         win.show()

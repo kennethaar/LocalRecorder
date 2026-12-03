@@ -71,13 +71,12 @@ class View:
 
 
 def notice_view(kind: str, tx: str) -> View:
-    """The recording window. kind: Saved or Incomplete; tx: "", queued, busy, ready or failed."""
+    """The recording window. kind: Saved or Incomplete; tx: "", queued, busy or failed. Once the
+    transcript is ready, the transcript window takes its place."""
     if tx == "queued":
         return View("Waiting to transcribe", "Cancel")
     if tx == "busy":
         return View("Transcribing", "Cancel")
-    if tx == "ready":
-        return View("Transcript ready", "Open transcript")
     if tx == "failed":
         return View("Transcription failed", "Try again")
     return View("Recording saved, but incomplete" if kind == "Incomplete" else "Recording saved", "Transcribe")
@@ -159,7 +158,7 @@ def help_html(version: str, shortcut: str) -> str:
         "<b>Local Recorder %s</b><p>Record your calls. Get a transcript. "
         "Nothing leaves your PC, so transcripts take a while.</p>"
         "<ol><li>Join a call: recording starts by itself (Discard if you do not want it).%s</li><li>%s</li>"
-        "<li>The transcript is written for you. Open transcript when it is ready, and click "
+        "<li>The transcript is written for you and opens when it is ready. Click "
         "any line to hear the call from there. Space plays and pauses.</li></ol>"
         "<p><b>Search</b> in this menu finds words in every transcript; Ctrl+F searches the one you have open.</p>"
         "<p><b>Others</b> is what your speakers played, <b>Me</b> is your microphone. "

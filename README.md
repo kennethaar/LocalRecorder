@@ -6,8 +6,8 @@ Record your calls. Get a transcript. Nothing leaves your PC.
 
 1. Press **Ctrl+Alt+R** (or **Start recording** on the panel).
 2. Press it again, or **Stop**.
-3. The transcript is written for you. Click **Open transcript** when it is ready, then click
-   any line to hear the call from there.
+3. The transcript is written for you and opens when it is ready. Click any line to hear the
+   call from there.
 
 **Looking for something said?** **Search** in the tray menu searches every transcript, and
 the box at the top of a transcript (Ctrl+F) searches that one. Search also lists lines that

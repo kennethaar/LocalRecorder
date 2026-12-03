@@ -1,6 +1,6 @@
 [project]
 name = "localrecorder"
-version = "0.5.1"
+version = "0.6.0"
 description = "Record your calls and get a transcript. Nothing leaves your PC."
 requires-python = ">=3.11,<3.14"
 dependencies = [

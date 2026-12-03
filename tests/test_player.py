@@ -110,6 +110,20 @@ def test_seek_while_paused_moves_without_playing(tmp_path):
     assert pl.position == 2.5 and not pl.playing
 
 
+def test_a_recording_can_be_renamed_the_moment_its_transcript_opens(tmp_path):
+    """Windows will not rename a file that is open; the player reads it while it measures and
+    while it plays, so it lets go first."""
+    p = tmp_path / "r.wav"
+    with pywave.open(str(p), "wb") as w:      # two minutes: long enough to still be measuring
+        w.setnchannels(2), w.setsampwidth(2), w.setframerate(48000)
+        w.writeframes(bytes(4 * 48000 * 120))
+    pl = Player(p, output=lambda: FakeOut())
+    pl.play(1.0)
+    pl.let_go()
+    p.rename(tmp_path / "renamed.wav")
+    assert not pl.playing
+
+
 # ---------------------------------------------------------------- search in the transcript
 SEARCH_ROWS = [
     "0.0\t3.0\tOthers\tCan you send the budget report by Friday?",

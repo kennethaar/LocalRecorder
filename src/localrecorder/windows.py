@@ -490,21 +490,27 @@ def _search_box(placeholder):
 class TranscriptWindow(QWidget):
     """The transcript to read, search and listen to. Turns of each speaker, one clickable line
     per stretch of speech; the playing line is lit and kept in view. Space plays and pauses,
-    Ctrl+F searches, Enter goes to the next match."""
+    Ctrl+F searches, Enter goes to the next match. Rename and Show in folder are here too: it
+    opens by itself when the transcript is done, so there is no window in between."""
     closed = Signal()
 
-    def __init__(self, title, segs, player, can_play, open_text, transcribe_again):
+    def __init__(self, title, segs, player, can_play, open_text, transcribe_again, rename, show_folder):
         from PySide6.QtGui import QKeySequence, QShortcut
         from PySide6.QtWidgets import QScrollArea, QSlider, QToolButton
         from . import states, transcript
         super().__init__()
         self._states, self._tx = states, transcript
         self.segs, self.player, self.can_play = segs, player, can_play
-        self.setWindowTitle(title)
         self.resize(560, 660)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 12)
-        lay.addWidget(_label(title, bold=True, size=2))
+        self.heading = _link(lambda _: rename())
+        f = self.heading.font()
+        f.setPointSizeF(f.pointSizeF() + 2)
+        self.heading.setFont(f)
+        self.heading.setWordWrap(True)
+        lay.addWidget(self.heading)
+        self.set_title(title)
 
         find = QHBoxLayout()
         self.box = _search_box("Search this transcript")
@@ -570,8 +576,10 @@ class TranscriptWindow(QWidget):
         bar.addWidget(self.time)
         lay.addLayout(bar)
         row = QHBoxLayout()
-        text_link = _link(lambda href: open_text() if href == "txt" else transcribe_again())
-        text_link.setText("<a href='txt'>Show text file</a>&nbsp; %s &nbsp;<a href='again'>Transcribe again</a>" % DOT)
+        text_link = _link(lambda href: {"show": show_folder, "txt": open_text, "again": transcribe_again}[href]())
+        text_link.setWordWrap(True)
+        text_link.setText("<a href='show'>Show in folder</a>&nbsp; %s &nbsp;<a href='txt'>Show text file</a>&nbsp; %s "
+                          "&nbsp;<a href='again'>Transcribe again</a>" % (DOT, DOT))
         row.addWidget(text_link)
         row.addStretch(1)
         close = QPushButton("Close")
@@ -586,6 +594,11 @@ class TranscriptWindow(QWidget):
         self.timer.start()
         self.search()
         self.follow()
+
+    def set_title(self, title):
+        """The name and time; again after a rename."""
+        self.setWindowTitle(title)
+        self.heading.setText("<span style='font-weight:600'>%s</span> &nbsp;%s&nbsp; <a href='rename'>Rename</a>" % (_esc(title), DOT))
 
     # ---- search
     def search(self):

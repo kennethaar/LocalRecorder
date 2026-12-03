@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 - 2026-12-03
+
+- Transcript: opens by itself when it is done, in place of the recording window, so the
+  Transcript ready window is gone. Not during another call; then the tray message says it.
+- Transcript: Rename sits beside the name and Show in folder at the bottom, and a recording
+  can be renamed while its transcript is open.
+- Recordings: in the tray menu, a recording with a transcript opens the transcript directly.
+- README: cut to a quarter of its length.
+
 ## 0.5.1 - 2026-12-03
 
 - Search: a line that matches by itself is now listed under Similar even when the talk around

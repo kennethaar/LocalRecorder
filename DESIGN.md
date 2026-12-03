@@ -33,10 +33,15 @@ and why.
   was just said ("I will send the budget report"). A missed echo leaves duplicate text; a
   false one loses what you promised. The second is worse.
 - **The approved minimal UI** (2026-12-01): a one-button panel that never takes focus, one
-  window that turns from Recording saved into Transcribing into Transcript ready, Cancel always
-  visible, a 5-item tray menu, the speaker picker beside the mic picker, Tell the others, Only
-  me, and the 4-hour limit with Keep going. ("Meetings are mostly in" went in 0.5.0: the app
-  picks the model from the language it hears, section 10.)
+  window that turns from Recording saved into Transcribing, Cancel always visible, a 5-item
+  tray menu, the speaker picker beside the mic picker, Tell the others, Only me, and the 4-hour
+  limit with Keep going. ("Meetings are mostly in" went in 0.5.0: the app picks the model from
+  the language it hears, section 10.)
+- **No Transcript ready window** (0.6.0, mockup A, 2026-12-03): it only led to the transcript,
+  one window too many. When the transcript is done, the transcript window opens in the
+  recording window's place, with Rename beside the name and Show in folder at the bottom. Not
+  during another call: then only the tray message says it is ready. Recordings in the tray
+  menu open the transcript directly once there is one.
 
 ## Pushed back on
 

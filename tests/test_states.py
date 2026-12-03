@@ -27,8 +27,6 @@ def test_recording_window_says_what_it_is_doing():
     assert states.notice_view("Incomplete", "").heading == "Recording saved, but incomplete"
     assert (states.notice_view("Saved", "queued").heading, states.notice_view("Saved", "queued").primary) == ("Waiting to transcribe", "Cancel")
     assert states.notice_view("Saved", "busy").primary == "Cancel"
-    v = states.notice_view("Saved", "ready")
-    assert (v.heading, v.primary) == ("Transcript ready", "Open transcript")
     assert states.notice_view("Saved", "failed").primary == "Try again"
 
 

@@ -23,7 +23,7 @@ def test_recording_window_is_kept_on_screen_where_the_panel_was():
     app = _app()
     screen = QGuiApplication.primaryScreen().availableGeometry()
     w = Notice()
-    w.show_view("Transcript ready", "Recording", "Thursday", True, "Open transcript")
+    w.show_view("Transcription failed", "Recording", "Thursday", True, "Try again")
     w.show_at(screen.right() - 50, screen.bottom() - 50)
     app.processEvents()
     assert _inside(w)
@@ -38,8 +38,8 @@ def test_recording_window_stays_on_screen_when_it_grows():
     w.show_view("Transcribing", "Recording", "", True, "Cancel")
     w.show_at(screen.left() + 10, screen.bottom() - w.height() - 10)
     app.processEvents()
-    w.show_view("Transcript ready", "Recording", "Thursday\nThe file was incomplete.", True,
-                "Open transcript", "A longer line\nover\nseveral\nrows", 50)
+    w.show_view("Transcription failed", "Recording", "Thursday\nThe file was incomplete.", True,
+                "Try again", "A longer line\nover\nseveral\nrows", 50)
     app.processEvents()
     assert _inside(w)
 
@@ -53,23 +53,60 @@ def test_recording_window_offers_no_transcribe_again():
     from localrecorder.windows import Notice
     _app()
     w = Notice()
-    w.show_view("Transcript ready", "Recording", "Thursday", True, "Open transcript")
+    w.show_view("Transcription failed", "Recording", "Thursday", True, "Try again")
     assert not any("Transcribe again" in t for t in _texts(w))
 
 
-def test_transcript_window_offers_transcribe_again(tmp_path):
+class _Silent:
+    duration, position, playing, error = 10.0, 0.0, False, ""
+
+    def pause(self):
+        pass
+
+
+def _transcript_window(**done):
     from localrecorder import transcript
     from localrecorder.windows import TranscriptWindow
-
-    class Silent:
-        duration, position, playing, error = 10.0, 0.0, False, ""
-
-        def pause(self):
-            pass
     _app()
     segs = transcript.parse_rows(["0.0	2.0	Me	Hello there."])
-    w = TranscriptWindow("Recording", segs, Silent(), lambda: True, lambda: None, lambda: None)
+    calls = {k: (lambda k=k: done.setdefault("clicked", []).append(k)) for k in ("open_text", "transcribe_again", "rename", "show_folder")}
+    w = TranscriptWindow("Weekly · Wed 3 Dec, 18:26", segs, _Silent(), lambda: True, **calls)
+    return w, done
+
+
+def _click(widget, href):
+    from PySide6.QtWidgets import QLabel
+    label, = [l for l in widget.findChildren(QLabel) if "href='%s'" % href in l.text()]
+    label.linkActivated.emit(href)
+
+
+def test_transcript_window_offers_transcribe_again():
+    w, _ = _transcript_window()
     assert any("Transcribe again" in t for t in _texts(w))
+    w.close()
+
+
+def test_transcript_window_offers_rename_beside_the_name():
+    w, done = _transcript_window()
+    assert any("Weekly · Wed 3 Dec, 18:26" in t and "Rename" in t for t in _texts(w))
+    _click(w, "rename")
+    assert done["clicked"] == ["rename"]
+    w.close()
+
+
+def test_transcript_window_offers_show_in_folder():
+    w, done = _transcript_window()
+    assert any("Show in folder" in t for t in _texts(w))
+    _click(w, "show")
+    assert done["clicked"] == ["show_folder"]
+    w.close()
+
+
+def test_a_new_name_shows_in_the_open_transcript_window():
+    w, _ = _transcript_window()
+    w.set_title("Budget · Wed 3 Dec, 18:26")
+    assert w.windowTitle() == "Budget · Wed 3 Dec, 18:26"
+    assert any("Budget · Wed 3 Dec, 18:26" in t and "Rename" in t for t in _texts(w))
     w.close()
 
 
