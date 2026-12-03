@@ -1,8 +1,8 @@
 # Design: why Local Recorder is built this way
 
 Local Recorder is a rewrite of the Windows MeetingRecorder (AutoHotkey + PowerShell/C# +
-WhisperX) as one Python app for Linux and Windows. It started from the port analysis in
-`~/bin/LocalRecorderHermes/PORTING.md` (written by Hermes, 2026-12-02). Some of that plan is
+WhisperX) as one Python app for Linux and Windows. It started from a port analysis,
+PORTING.md (2026-12-02, not in this repository). Some of that plan is
 kept, and some is pushed back on. Each decision below says what was chosen, what it replaced,
 and why.
 
@@ -74,8 +74,8 @@ code that solved it. It also keeps two capture stacks.
 
 **SoundCard** (bastibe/SoundCard, BSD, 770★) records a speaker's loopback through WASAPI on
 Windows and the PulseAudio monitor on Linux (PipeWire's pulse server), with the same Python
-API. It was tested on this box: the monitor captured a played tone at exactly the level played,
-and the C920 on the other channel. With it the whole NAudio / `Capture.cs` / in-memory C#
+API. It was tested on the development PC: the monitor captured a played tone at exactly the
+level played, and a USB webcam microphone on the other channel. With it the whole NAudio / `Capture.cs` / in-memory C#
 compile / `Backend.ps1 -Mode Setup` stack goes away.
 
 Known SoundCard loopback quirks on Windows (issues #166, #168): no data while nothing plays.
@@ -134,7 +134,7 @@ runs, so writing that file does not work.
 
 - **Teams auto-start.** Teams on Linux is a browser tab, so there is no ConsentStore to read.
   The natural Linux signal is "an app is recording from the microphone" (PipeWire
-  source-outputs). But on this box Handy dictation uses the C920 all day, so a naive version
+  source-outputs). But a dictation app (Handy) may use the microphone all day, so a naive version
   would start recordings while you dictate. It needs an allow-list (browsers, teams-for-linux,
   Zoom) and probably a "call audio is playing too" check. That is a real design, so it is not in
   v0.1. **v0.1 is manual: the shortcut or the button.**
@@ -153,7 +153,7 @@ encodes an AAC M4A (64 kbit/s stereo, about 50 MB for 105 minutes), checks its l
 that its end can be read, and only then removes the WAV. Not while it is being transcribed,
 waiting, or open in a transcript window. No setting: the M4A plays on a double-click and in the
 app, so there is nothing to choose. Recordings are never removed after that: deleting a
-meeting by age was weighed (Kenneth, 2026-12-03) and turned down, because losing a meeting you
+meeting by age was weighed (2026-12-03) and turned down, because losing a meeting you
 later need costs more than the few GB a year of M4A. PyAV, already brought by faster-whisper,
 does the encoding, so there is no ffmpeg to install.
 
@@ -193,6 +193,31 @@ recording (0.6 s, in the background when the window opens) and turns each to -20
 mixing. The recording is never changed, so nothing is lost if the measure is off. Clipping that
 happened while recording cannot be undone; a lower microphone level in the system settings
 prevents it.
+
+### 13. In a call, Others is only the call app (0.7.0)
+
+Music, YouTube and notification sounds landed in Others and in the transcript. When a call is
+found, `callaudio.py` records only that app; started by hand or where the app cannot be singled
+out, the speakers as before. No setting; the panel says "Teams only" (mockup A, 2026-12-03).
+
+- **Windows:** process loopback through ctypes, no new library. Measured on 2026-12-03: it hears
+  a process and its direct children, not grandchildren, and two captures covering one process
+  both hear it. So every other generation of the app's tree is a target: each sound once, none
+  twice. Teams plays from msedgewebview2.exe two generations below ms-teams.exe. New processes
+  are picked up by a 2-second scan.
+- **Linux:** `parec --monitor-stream` per playback stream of the app. Nothing is rerouted, so
+  the call sounds as before; a null sink with a loopback was the alternative and would add
+  latency to the live call and leave routing behind after a crash. Each parec is one more
+  device feed, paced by the PC clock like any speaker (section 3's concern was stitching
+  separate recordings, not this). **Not yet tested on a Linux machine.**
+
+### 14. A weekly update check, said in Help (0.7.0)
+
+Someone who downloads a ZIP never learns of a new version. Chosen (2026-12-03): once a week
+the app reads the version in `pyproject.toml` on GitHub and says so once per version. It is the
+only request the app makes by itself after the downloads, so Help and the README say it, and
+"Nothing leaves your PC" became "Your calls never leave your PC". Its memory is `update.json`,
+not settings.ini, which stays the same as the Windows app's.
 
 ## Similar projects (researched 2026-12-02)
 

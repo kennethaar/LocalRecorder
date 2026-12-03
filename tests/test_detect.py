@@ -1,5 +1,7 @@
 """Call detection: a call is an app using both the microphone and the speakers (Linux), or a call
 app using the microphone (Windows). Dictation, which uses only the microphone, never counts."""
+import sys
+
 from localrecorder import detect, states
 
 C920 = {"index": 3020, "name": "alsa_input.usb-C920.analog-stereo", "properties": {"device.class": "sound"}}
@@ -98,4 +100,5 @@ def test_discard_moves_to_the_trash_not_away(tmp_path, monkeypatch):
     wav.write_bytes(b"audio")
     assert detect.discard(wav)
     assert not wav.exists()
-    assert any(p.read_bytes() == b"audio" for p in (tmp_path / "data").rglob("*.wav"))
+    if sys.platform.startswith("linux"):   # Windows: the Recycle Bin, which a test cannot look in
+        assert any(p.read_bytes() == b"audio" for p in (tmp_path / "data").rglob("*.wav"))

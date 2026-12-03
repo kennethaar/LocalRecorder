@@ -1,64 +1,109 @@
 # Local Recorder
 
-Record your calls. Get a transcript. Nothing leaves your PC.
+Record your calls. Get a transcript. Your calls never leave your PC.
+
+For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discord, and others.
+
+![The transcript window](docs/transcript.png)
 
 ## Use it
 
-1. Press **Ctrl+Alt+R** (or **Start recording** on the panel).
+1. Join a call: recording starts by itself, and the panel shows it. **Discard** if you do not
+   want it. Or press **Ctrl+Alt+R**, or **Start recording** on the panel.
 2. Press it again, or **Stop**.
 3. The transcript is written for you and opens when it is ready. Click any line to hear the
    call from there.
 
-**Looking for something said?** **Search** in the tray menu searches every transcript, and
-the box at the top of a transcript (Ctrl+F) searches that one. Search also lists lines that
-mean the same, under **Similar**: *doctor* finds "emails from the hospital", in any language.
+![The panel while recording](docs/panel.png)
 
-Once its transcript is written, a recording becomes an M4A: about 30 MB an hour instead of
-700 MB.
+- **Me** is your microphone, **Others** is the call. In a call it records only the call app,
+  so music and notification sounds stay out. Wrong device? **Settings**.
+- **Mark this** on the panel (or Ctrl+Alt+M on Linux) marks a moment you need. The transcript
+  shows it, and jumps between marks.
+- **Search** in the tray menu finds words in every transcript, and lines that mean the same:
+  *doctor* finds "emails from the hospital", in any language.
+- **Copy text** in a transcript copies all of it, to paste anywhere.
 
-## Who said what
+Your own voice and the others' are recorded on separate sides, so the transcript always knows
+who said what. No guessing between speakers.
 
-| Transcript says | Who | Recorded from |
-| --- | --- | --- |
-| **Me** | You | Your microphone |
-| **Others** | Everyone else in the call | Your speakers or headset |
+## Ask first
 
-They are recorded apart, so the transcript never mixes them up. A bar stays empty while
-someone talks? Pick the right speakers or microphone in **Settings** (tray menu).
-
-**Only want your own words?** Pick *Only me* on first start, or in Settings.
-
-## Before you rely on it
-
-- The others are not told automatically. Click **Tell the others** on the panel and paste the
-  notice in the meeting chat. Follow the rules where you work.
-- Muting yourself in the call may not mute the recording.
-- At 3:30 it asks **Keep going?** No answer, and it stops at 4:00.
-- A call starts the recording by itself (Teams, Zoom, or a call in Chrome or Firefox). Click
-  **Discard** on the panel while the call is on if you do not want it; it goes to the Trash.
-  Turn this off in Settings.
+Recording a call without telling the others is against the law in many places, and impolite
+everywhere. The app does not tell them for you: click **Tell the others** on the panel, and it
+copies a short note to paste in the meeting chat. Asking is your job.
 
 ## Install
 
-Put this folder somewhere it can stay and run `./localrecorder` (Linux) or double-click
-`localrecorder.cmd` (Windows).
+Download this folder (**Code > Download ZIP** above, then unzip it), and run:
 
-No admin rights needed. The first start gets a private Python and the app's libraries (a few
-minutes). The first transcript downloads the speech model (1.6 GB, and 3 GB more the first
-time a meeting is not in English) and the search model (135 MB), once. On KDE Plasma the
-shortcut is set up for you; elsewhere bind
-`./localrecorder toggle` to a key.
+- **Windows:** `localrecorder.cmd`
+- **Linux:** `./localrecorder`
 
-Linux with PipeWire or PulseAudio. openSUSE needs `libgthread-2_0-0` for Qt
-(`sudo zypper install libgthread-2_0-0`). Windows 10 or 11: written but not yet tested; the shortcut and Start with the computer
-are not built there yet.
+No admin rights are needed, and nothing is installed system-wide. The first start fetches a
+private Python and the app's libraries; the first transcript downloads the speech model.
+
+**You need:**
+
+- Windows 10 or 11, or Linux with PipeWire or PulseAudio.
+- About 5 GB of free disk for the app and models (English uses a speech model of 1.6 GB, other
+  languages a second of 2.9 GB), plus about 700 MB per hour of recording until it is transcribed,
+  then about 30 MB.
+- A tray. On GNOME (Ubuntu, Fedora), install the
+  [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)
+  for a tray icon. Without one, the menu is on the panel (☰).
+
+Tested on Windows 11 and on Linux with KDE Plasma.
+
+## What leaves your PC
+
+Your recordings and transcripts never do. Transcribing and search run on your PC, which is why a
+transcript takes a while. The app goes online only to:
+
+- download uv, Python and the app's libraries on the first start (from GitHub and PyPI),
+- download the speech and search models once (from Hugging Face),
+- ask GitHub once a week if there is a new version.
+
+## Where things are
+
+| What | Windows | Linux |
+| --- | --- | --- |
+| Recordings and transcripts | `Documents\Meeting Recordings` (change it in Settings) | `~/Documents/Meeting Recordings` |
+| Settings, log, search index | `%LOCALAPPDATA%\LocalRecorder` | `~/.local/share/localrecorder` |
+| Speech and search models | `%USERPROFILE%\.cache\huggingface` | `~/.cache/huggingface` |
+
+Something wrong? Open an issue on GitHub and attach `localrecorder.log` from the second row
+(**Settings > Open log file**). Read it first: it names your files and devices.
+
+## Uninstall
+
+Exit the app from its menu. Then delete:
+
+1. this folder,
+2. the settings folder from the table above,
+3. the models in the Hugging Face folder (`models--mobiuslabsgmbh--faster-whisper-large-v3-turbo`,
+   `models--Systran--faster-whisper-large-v3` and
+   `models--Xenova--paraphrase-multilingual-MiniLM-L12-v2`), if nothing else uses them,
+4. on Linux: `~/.config/autostart/localrecorder.desktop` and
+   `~/.local/share/applications/localrecorder-*.desktop`.
+
+Your recordings stay where they are until you delete them.
+
+## Coming as plugins
+
+- **Speaker names:** "Others 1" and "Others 2" in a group call, which you can rename.
+- **GPU speed:** transcripts several times faster on an NVIDIA graphics card.
+- **Summaries:** a short summary and what you promised, made by a model on your PC.
+
+## License
+
+[GPL-3.0](LICENSE). You may use, change and share it; a changed version you share must stay
+open under the same license.
 
 ## For developers
 
-    python3 -m venv .venv && .venv/bin/pip install -e '.[transcribe]' pytest
-    .venv/bin/python -m pytest -q
-    LOCALRECORDER_LIVE=1 .venv/bin/python -m pytest -q    # also records from the real devices
+    uv sync --extra transcribe
+    uv run python -m pytest -q
 
-Why it is built this way, and what it changed from the Windows MeetingRecorder:
-[DESIGN.md](DESIGN.md). Rules for changes: [CLAUDE.md](CLAUDE.md). What changed:
-[CHANGELOG.md](CHANGELOG.md).
+See [DESIGN.md](DESIGN.md) for why it is built this way, [CHANGELOG.md](CHANGELOG.md) for what
+changed, and [CLAUDE.md](CLAUDE.md) for the working rules.

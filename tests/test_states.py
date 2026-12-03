@@ -77,6 +77,20 @@ def test_without_a_working_shortcut_the_panel_offers_none():
 
 
 def test_help_says_local_is_private_but_slow_and_names_the_shortcut_only_when_it_works():
-    assert "Nothing leaves your PC, so transcripts take a while." in states.help_html("0.5.0", "")
+    assert "Your calls never leave your PC, so transcripts take a while." in states.help_html("0.5.0", "")
     assert "Ctrl+Alt+R" not in states.help_html("0.5.0", "")
     assert "Ctrl+Alt+R" in states.help_html("0.5.0", "Ctrl+Alt+R")
+
+
+def test_help_says_the_app_asks_github_once_a_week():
+    assert "Once a week it asks GitHub if there is a new version." in states.help_html("0.7.0", "")
+
+
+def test_help_explains_mark_this_and_names_its_shortcut_only_when_it_works():
+    assert "<b>Mark this</b> on the panel marks a moment" in states.help_html("0.7.0", "")
+    assert "Ctrl+Alt+M" not in states.help_html("0.7.0", "")
+    assert "Ctrl+Alt+M" in states.help_html("0.7.0", "Ctrl+Alt+R")
+
+
+def test_help_names_the_plugins_that_are_coming():
+    assert "Coming as plugins: speaker names, GPU speed, summaries." in states.help_html("0.7.0", "")

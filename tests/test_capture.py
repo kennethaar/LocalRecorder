@@ -99,6 +99,29 @@ def test_others_left_me_right_and_saved_on_stop(tmp_path, monkeypatch, capsys, f
     assert abs(dominant(right[mid]) - 300) < 5 and abs(np.abs(right[mid]).max() - 0.25) < 0.01
 
 
+def test_in_a_call_others_is_only_the_call_app(tmp_path, monkeypatch, capsys, fake_devices):
+    from localrecorder import callaudio
+    teams = FakeDevice("Teams (process 200)", 700, 0.4)
+    monkeypatch.setattr(callaudio, "targets", lambda app: [teams] if app == "Teams" else [])
+    out = tmp_path / "2026-12-02 090507 - A - ABCDEF12.partial.wav"
+    code, msgs = run_capture(monkeypatch, capsys, out, 2.0, app="Teams")
+    recording = [m for m in msgs if m.get("state") == "Recording"][0]
+    assert recording["others"] == "Teams"
+    left, _ = channels(msgs[-1]["path"])
+    mid = left[len(left) // 4: 3 * len(left) // 4]
+    assert abs(dominant(mid) - 700) < 5 and abs(np.abs(mid).max() - 0.4) < 0.01   # Teams, not the speakers
+
+
+def test_when_the_call_app_cannot_be_singled_out_the_speakers_are_recorded(tmp_path, monkeypatch, capsys, fake_devices):
+    from localrecorder import callaudio
+    monkeypatch.setattr(callaudio, "targets", lambda app: [])
+    out = tmp_path / "2026-12-02 090507 - A - ABCDEF12.partial.wav"
+    code, msgs = run_capture(monkeypatch, capsys, out, 2.0, app="Teams")
+    assert [m for m in msgs if m.get("state") == "Recording"][0]["others"] == ""
+    left, _ = channels(msgs[-1]["path"])
+    assert abs(dominant(left[len(left) // 4: 3 * len(left) // 4]) - 1000) < 5
+
+
 def test_app_gone_keeps_the_audio_as_incomplete(tmp_path, monkeypatch, capsys, fake_devices):
     out = tmp_path / "2026-12-02 090507 - A - ABCDEF12.partial.wav"
     code, msgs = run_capture(monkeypatch, capsys, out, 1.0, close_instead=True)

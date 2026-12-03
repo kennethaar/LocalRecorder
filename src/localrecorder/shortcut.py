@@ -3,7 +3,8 @@
 On Wayland an app cannot grab keys itself; the desktop must run a command for it. On KDE Plasma
 the app registers `localrecorder toggle` with kglobalaccel, the same way System Settings stores
 a command shortcut (a desktop file with X-KDE-GlobalAccel-CommandShortcut, component
-"<file>.desktop", action "_launch"). Elsewhere it tells the user which command to bind."""
+"<file>.desktop", action "_launch"). Elsewhere it tells the user which command to bind.
+Ctrl+Alt+M (`localrecorder mark`) marks a moment while recording, registered the same way."""
 import os
 import shlex
 import subprocess
@@ -11,6 +12,8 @@ import sys
 from pathlib import Path
 
 COMPONENT = "localrecorder-toggle.desktop"
+MARK_COMPONENT = "localrecorder-mark.desktop"
+MARK_KEYS = "Ctrl+Alt+M"
 MODS = {"ctrl": 0x04000000, "alt": 0x08000000, "shift": 0x02000000, "meta": 0x10000000}
 
 
@@ -35,18 +38,18 @@ def available() -> bool:
     return sys.platform != "win32"
 
 
-def toggle_command() -> list[str]:
+def toggle_command(what="toggle") -> list[str]:
     launcher = os.environ.get("LOCALRECORDER_LAUNCHER")
-    return ([launcher] if launcher else [sys.executable, "-m", "localrecorder"]) + ["toggle"]
+    return ([launcher] if launcher else [sys.executable, "-m", "localrecorder"]) + [what]
 
 
 def is_kde() -> bool:
     return "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
 
 
-def desktop_file() -> Path:
+def desktop_file(component=COMPONENT) -> Path:
     base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-    return base / "applications" / COMPONENT
+    return base / "applications" / component
 
 
 def _gdbus(method, *args):
@@ -57,16 +60,27 @@ def _gdbus(method, *args):
 
 def register(keys: str) -> tuple[bool, str]:
     """(done, what happened)."""
+    return _register(COMPONENT, "Start or stop recording", "toggle", keys)
+
+
+def register_mark() -> tuple[bool, str]:
+    """Ctrl+Alt+M marks a moment. Set up once: a key the user changed later is left alone."""
+    if desktop_file(MARK_COMPONENT).exists():
+        return True, "already set up"
+    return _register(MARK_COMPONENT, "Mark this moment", "mark", MARK_KEYS)
+
+
+def _register(component, name, what, keys) -> tuple[bool, str]:
     if sys.platform == "win32":
         return False, "not built for Windows yet"
     if not is_kde():
-        return False, "bind %s to a key in your desktop's shortcut settings" % shlex.join(toggle_command())
-    f = desktop_file()
+        return False, "bind %s to a key in your desktop's shortcut settings" % shlex.join(toggle_command(what))
+    f = desktop_file(component)
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text("[Desktop Entry]\nType=Application\nName=Local Recorder: start or stop recording\n"
+    f.write_text("[Desktop Entry]\nType=Application\nName=Local Recorder: %s\n"
                  "Exec=%s\nIcon=media-record\nTerminal=false\nNoDisplay=true\n"
-                 "X-KDE-GlobalAccel-CommandShortcut=true\n" % shlex.join(toggle_command()), encoding="utf-8")
-    action = "['%s', '_launch', 'Local Recorder', 'Start or stop recording']" % COMPONENT
+                 "X-KDE-GlobalAccel-CommandShortcut=true\n" % (name.lower(), shlex.join(toggle_command(what))), encoding="utf-8")
+    action = "['%s', '_launch', 'Local Recorder', '%s']" % (component, name)
     try:
         r = _gdbus("doRegister", action)
         if r.returncode:

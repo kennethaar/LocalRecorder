@@ -8,12 +8,12 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QTimer, QUrl
+from PySide6.QtCore import QObject, QProcess, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QSystemTrayIcon
 
-from . import APP_NAME, VERSION, audio, detect, instance, log, meaning, naming, shortcut, states, transcript, wav
+from . import APP_NAME, VERSION, audio, detect, instance, log, marks, meaning, naming, shortcut, states, transcript, update, wav
 from .paths import app_dir, log_path
 from .settings import Settings
 from .txqueue import Queue
@@ -31,6 +31,8 @@ def child_python():
 
 
 class App(QObject):
+    update_found = Signal(str)   # from the update thread
+
     def __init__(self, qapp):
         super().__init__()
         self.qapp = qapp
@@ -75,10 +77,18 @@ class App(QObject):
         self.notice_wav = ""
         self.players = {}           # wav -> its open transcript window
 
-        self.panel = Panel()
+        self.menu = QMenu()
+        self.menu.aboutToShow.connect(self.build_menu)
+        # GNOME has no tray without the AppIndicator extension: the menu goes on the panel.
+        self.has_tray = QSystemTrayIcon.isSystemTrayAvailable() and not os.environ.get("LOCALRECORDER_NO_TRAY")
+        if not self.has_tray:
+            say("No tray on this desktop: the menu is on the panel")
+        self.panel = Panel(menu=None if self.has_tray else self.menu)
         self.panel.action.connect(self.toggle)
         self.panel.other.connect(self.second_button)
         self.panel.tell.connect(self.tell_others)
+        self.panel.mark.connect(self.mark)
+        self.marks, self.part_start = [], 0.0   # this part's marks, in seconds from its start
         self.panel.rename.connect(lambda: self.rename(None))
         self.panel.can_close = lambda: self.state not in ("Recording", "Starting", "Saving")
         self.panel.moved.connect(self.remember_place)
@@ -92,11 +102,13 @@ class App(QObject):
         self.icons = {k: tray_icon(k) for k in ("idle", "recording")}
         self.tray = QSystemTrayIcon(self.icons["idle"])
         self.tray.setToolTip(APP_NAME)
-        self.menu = QMenu()
-        self.menu.aboutToShow.connect(self.build_menu)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self.tray_click)
-        self.tray.show()
+        self.tray.messageClicked.connect(self.message_clicked)
+        self.update_news = ""
+        self.update_found.connect(self.tell_update)
+        if self.has_tray:
+            self.tray.show()
 
         self.server = QLocalServer(self)
         instance.listen(self.server, self.command)
@@ -113,8 +125,14 @@ class App(QObject):
             QTimer.singleShot(5000, self.transcribe_next)
         QTimer.singleShot(15000, self.shrink_next)   # WAVs left from before, one at a time
         QTimer.singleShot(20000, self.index_meaning)
+        # A new version: asked of GitHub at most once a week (update.py), first a minute in.
+        QTimer.singleShot(60000, self.check_update)
+        self.update_timer = QTimer(self, interval=6 * 3600 * 1000, timeout=self.check_update)
+        self.update_timer.start()
         if first:
             QTimer.singleShot(0, self.welcome)
+        elif shortcut.available():   # Ctrl+Alt+M came in 0.7.0: set up once for earlier users
+            QTimer.singleShot(3000, lambda: say("Shortcut %s: %s" % (shortcut.MARK_KEYS, shortcut.register_mark()[1])))
         self.show_state()
         self.panel.show_at(self.s.x, self.s.y)
 
@@ -134,6 +152,7 @@ class App(QObject):
         if shortcut.available():
             ok, text = shortcut.register(self.s.shortcut)
             say("Shortcut %s: %s" % (self.s.shortcut, text))
+            say("Shortcut %s: %s" % (shortcut.MARK_KEYS, shortcut.register_mark()[1]))
 
     def settings(self):
         d = SettingsDialog(self.s, recording=self.state in ("Recording", "Starting"))
@@ -183,6 +202,7 @@ class App(QObject):
             self.attention("Cannot start recording", str(e))
             return
         self.rec_path = naming.new_recording(folder, self.pending_title or title)
+        self.marks = []
         say("Start recording: %s%s%s%s" % (self.rec_path, ", microphone " + self.s.microphone_name if self.s.microphone else "",
                                            ", speakers " + self.s.speakers_name if self.s.speakers else "", ", only me" if self.s.only_me else ""))
         args = ["localrecorder.capture", str(self.rec_path)]
@@ -192,6 +212,8 @@ class App(QObject):
             args += ["--speakers", self.s.speakers]
         if self.s.only_me:
             args.append("--only-me")
+        elif self.call.active:   # Others: only the call app, where it can be singled out
+            args += ["--app", self.call.active]
         self.cap = QProcess(self)
         self.cap_final = False
         self.cap.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
@@ -248,8 +270,11 @@ class App(QObject):
                 self.panel.set_levels(*self.levels)
                 continue
             st = msg.get("state")
+            if st == "Recording" and not self.s.only_me:
+                self.panel.set_others(states.others_line(msg.get("others", "")))
             if st == "Recording" and self.state == "Starting":
                 self.state = "Recording"
+                self.part_start = time.monotonic()
                 if not self.session_start:
                     self.session_start = time.monotonic()
                 self.show_state()
@@ -305,6 +330,13 @@ class App(QObject):
             path = new or path
             if not nxt:
                 self.pending_title = ""
+        if self.marks:
+            try:
+                marks.write(path, self.marks)
+                say("Marks saved: %d" % len(self.marks))
+            except OSError as e:
+                say("Could not save the marks: %s" % e)
+            self.marks = []
         self.s.latest = str(path)
         self.s.save()
         self.state = "Ready"
@@ -330,7 +362,7 @@ class App(QObject):
         self.panel.set_lines(status, detail)
         self.panel.set_buttons("Start recording")
         self.show_panel()
-        self.tray.showMessage(APP_NAME, "%s. %s" % (status, detail), QSystemTrayIcon.MessageIcon.Warning)
+        self.notify("%s. %s" % (status, detail), warning=True)
         self.state = "Ready"
 
     def title_now(self):
@@ -339,6 +371,14 @@ class App(QObject):
         if self.rec_path:
             return naming.recording_title(naming.final_path(self.rec_path, "Saved"))[0]
         return "Recording"
+
+    def mark(self):
+        """Marks this moment (Mark this on the panel, or Ctrl+Alt+M). Only while recording."""
+        if self.state != "Recording" or not self.part_start:
+            return
+        self.marks.append(time.monotonic() - self.part_start)
+        self.panel.set_marks(len(self.marks))
+        say("Marked at %.1f s" % self.marks[-1])
 
     def tell_others(self):
         QGuiApplication.clipboard().setText(states.TELL_NOTICE)
@@ -394,13 +434,40 @@ class App(QObject):
         title, self.tx_rename = self.tx_rename, ""
         return (title and wav and self.rename_file(wav, title)) or wav
 
+    def notify(self, text, warning=False):
+        """A message for errors that need the user, and completion: from the tray, or where there
+        is none, the desktop's notifications."""
+        self.update_news = ""   # a click on this message opens nothing
+        if self.has_tray:
+            self.tray.showMessage(APP_NAME, text, QSystemTrayIcon.MessageIcon.Warning if warning else QSystemTrayIcon.MessageIcon.Information)
+        elif shutil.which("notify-send"):
+            subprocess.Popen(["notify-send", "--app-name", APP_NAME, "--urgency", "critical" if warning else "normal",
+                              APP_NAME, text], start_new_session=True)
+
+    def check_update(self):
+        import threading
+        threading.Thread(target=lambda: self.update_found.emit(update.check(current=VERSION)), daemon=True).start()
+
+    def tell_update(self, version):
+        if not version:
+            return
+        say("New version on GitHub: %s" % version)
+        self.notify(states.update_message(version) + ("" if self.has_tray else " " + update.PAGE))
+        self.update_news = version
+
+    def message_clicked(self):
+        """A click on the last tray message: the new version's page, when that was the news."""
+        if self.update_news:
+            QDesktopServices.openUrl(QUrl(update.PAGE))
+
     def tell_tray(self):
         """The first time a window is closed, say the app goes on in the tray."""
         if self.s.told_tray:
             return
         self.s.told_tray = True
         self.s.save()
-        self.tray.showMessage(*states.TRAY_TOAST)
+        if self.has_tray:
+            self.tray.showMessage(*states.TRAY_TOAST)
 
     def recover(self):
         """Recordings left unfinished by a crash or power loss get their sizes repaired and the
@@ -430,8 +497,8 @@ class App(QObject):
                 self.phase = "Limit"
                 say("Time limit in 30 min: asked to keep going")
                 self.show_panel()
-                self.tray.showMessage(APP_NAME, "The recording stops at %s. Click Keep going on the panel to record 4 more hours."
-                                      % states.limit_clock(self.stop_at))
+                self.notify("The recording stops at %s. Click Keep going on the panel to record 4 more hours."
+                            % states.limit_clock(self.stop_at))
             elif step == "stop":
                 say("Time limit reached after %d min: stop" % self.stop_at)
                 self.stop()
@@ -604,7 +671,7 @@ class App(QObject):
         # The window's recording may be renamed while it is open: each link asks for win.wav.
         win = TranscriptWindow(title, segs, player, lambda: self.state not in ("Recording", "Starting", "Saving"),
                                lambda: open_text(win.wav), lambda: self.transcribe_again(win.wav),
-                               lambda: self.rename(win.wav), lambda: show_in_folder(win.wav))
+                               lambda: self.rename(win.wav), lambda: show_in_folder(win.wav), marks.read(wav))
         win.wav = wav
         self.players[wav] = win
         win.closed.connect(lambda: QTimer.singleShot(1000, self.shrink_next))
@@ -679,7 +746,7 @@ class App(QObject):
                 self.tx_state = ""
                 say("Transcript ready: %s" % txt)
                 wav = self.apply_tx_rename(wav)
-                self.tray.showMessage(APP_NAME, "Transcript ready: " + naming.recording_title(Path(wav))[0])
+                self.notify("Transcript ready: " + naming.recording_title(Path(wav))[0])
             except Exception as e:
                 self.tx_state, self.tx_error = "Error", "Could not write the transcript: %s" % e
         elif self.tx_state == "Working":
@@ -688,7 +755,7 @@ class App(QObject):
             self.tx_state = "Error"
             self.tx_error = self.tx_error or "The transcriber stopped (exit %s). The log has the details." % code
             say("Transcription failed: %s" % self.tx_error)
-            self.tray.showMessage(APP_NAME, "Transcription failed: " + self.tx_error, QSystemTrayIcon.MessageIcon.Warning)
+            self.notify("Transcription failed: " + self.tx_error, warning=True)
         self.apply_tx_rename(wav)
         self.save_queue()
         self.show_state()
@@ -821,6 +888,8 @@ class App(QObject):
         say("Command: %s" % cmd)
         if cmd == "toggle":
             self.toggle()
+        elif cmd == "mark":
+            self.mark()
         elif cmd == "show":
             self.show_panel()
 

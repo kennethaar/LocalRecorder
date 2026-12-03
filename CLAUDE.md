@@ -1,7 +1,7 @@
 # Local Recorder
 
-Python rewrite of the Windows MeetingRecorder (`kennethaar/MeetingRecorder`; a checkout with
-the port analysis is at `~/bin/LocalRecorderHermes`). One codebase for Linux and Windows.
+Python rewrite of the Windows MeetingRecorder (`kennethaar/MeetingRecorder`). One codebase
+for Linux and Windows.
 Read [DESIGN.md](DESIGN.md) before changing an architectural choice: it records why each one
 was made and what it replaced. Do not reopen a decision there without a new reason.
 
@@ -59,7 +59,7 @@ one `- Topic: plain sentence.` item per change.
 
 - Krug: self-evident, short plain words, one obvious action per screen, cut words in half.
 - **Mockups first**: before new UI or changed user-facing text, show 3 ASCII options and let
-  Kenneth pick. The current screens follow the design he approved on 2026-12-01.
+  the maintainer pick. The current screens follow the design approved on 2026-12-01.
 - The panel never takes focus and cannot be closed while recording.
 - Recording is always visible; never start one silently.
 - Never delete or overwrite a recording. Transcripts may be rewritten. The one exception: a

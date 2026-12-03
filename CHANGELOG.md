@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0 - 2026-12-03
+
+- License: GPL-3.0-or-later.
+- Others: in a call, only the call app is recorded, so music and notification sounds stay out.
+  The panel says "Teams only". Where the app cannot be singled out, the speakers as before.
+- Mark this: a link on the panel (and Ctrl+Alt+M on Linux) marks a moment; the transcript shows
+  it and jumps between marks.
+- Copy text: beside the search box in a transcript, copies all of it with times and names.
+- No tray (GNOME): the menu is on the panel behind ☰, closing the panel minimises it, and
+  messages go to the desktop's notifications.
+- Updates: once a week the app asks GitHub for the newest version and says so once.
+- Help: says what leaves the PC, explains Mark this, and names the plugins that are coming.
+- Transcript: the links at the bottom stay on one line.
+- Tests: the Trash test checks where the file went only on Linux; GitHub runs the tests on
+  Windows and Linux.
+- Docs: a README for new users, with screenshots, what leaves the PC, where files are, and how
+  to uninstall; personal paths and names left out.
+
 ## 0.6.0 - 2026-12-03
 
 - Transcript: opens by itself when it is done, in place of the recording window, so the

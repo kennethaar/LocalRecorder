@@ -99,6 +99,22 @@ def tray_status(busy: bool, step: int, percent: int) -> str:
     return "Transcribing: getting ready..." if step <= 2 else "Transcribing: %d%% done" % percent
 
 
+def others_line(app: str) -> str:
+    """What the panel's Others row says it records: only the call app, or the speakers."""
+    return "%s only" % app if app else "your speakers"
+
+
+def update_message(version: str) -> str:
+    return "Version %s is out. Click to get it." % version
+
+
+def tell_line(copied: bool, marks: int) -> str:
+    """The panel's links while recording: Tell the others (or what to do with the copied
+    notice), and Mark this with how many marks so far."""
+    tell = "Copied. Paste it in the meeting chat (Ctrl+V)." if copied else "<a href='tell'>Tell the others</a>"
+    return "%s &nbsp;·&nbsp; <a href='mark'>Mark this</a>%s" % (tell, " (%d)" % marks if marks else "")
+
+
 TELL_NOTICE = ("I'm recording this meeting on my PC for my own notes. Nothing is uploaded or shared "
                "with external services as I only use local AI for transcription. Tell me if you'd "
                "rather I didn't.")
@@ -151,17 +167,21 @@ TRAY_TOAST = ("Local Recorder", "Still running in the tray.")
 
 
 def help_html(version: str, shortcut: str) -> str:
-    """The Help window. shortcut: "" where there is none."""
+    """The Help window. shortcut: "" where there is none (then Ctrl+Alt+M is not offered either)."""
     press = " Or press <b>%s</b>." % shortcut if shortcut else ""
     again = "Press it again, or Stop." if shortcut else "Click Stop."
+    mark = " (or Ctrl+Alt+M)" if shortcut else ""
     return (
         "<b>Local Recorder %s</b><p>Record your calls. Get a transcript. "
-        "Nothing leaves your PC, so transcripts take a while.</p>"
+        "Your calls never leave your PC, so transcripts take a while.</p>"
         "<ol><li>Join a call: recording starts by itself (Discard if you do not want it).%s</li><li>%s</li>"
         "<li>The transcript is written for you and opens when it is ready. Click "
         "any line to hear the call from there. Space plays and pauses.</li></ol>"
+        "<p><b>Mark this</b> on the panel%s marks a moment you need; the transcript shows it.</p>"
         "<p><b>Search</b> in this menu finds words in every transcript; Ctrl+F searches the one you have open.</p>"
-        "<p><b>Others</b> is what your speakers played, <b>Me</b> is your microphone. "
-        "A bar stays empty while someone talks? Pick the right device in Settings.</p>"
+        "<p><b>Others</b> is what your speakers played, or in a call only the call app. <b>Me</b> is your "
+        "microphone. A bar stays empty while someone talks? Pick the right device in Settings.</p>"
         "<p>The others are not told automatically: click <b>Tell the others</b> on the panel.</p>"
-    ) % (version, press, again)
+        "<p>Once a week it asks GitHub if there is a new version.</p>"
+        "<p>Coming as plugins: speaker names, GPU speed, summaries.</p>"
+    ) % (version, press, again, mark)

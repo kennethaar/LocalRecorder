@@ -156,3 +156,60 @@ def test_settings_offers_the_shortcut_only_where_it_works(monkeypatch):
     d = _settings(monkeypatch, shortcut=True)
     assert any("Shortcut" in t for t in _texts(d))
     d.reject()
+
+
+def test_copy_text_puts_the_whole_transcript_on_the_clipboard():
+    from PySide6.QtGui import QGuiApplication
+    w, _ = _transcript_window()
+    _click(w, "copy")
+    assert QGuiApplication.clipboard().text() == "Weekly \u00b7 Wed 3 Dec, 18:26\n\n[00:00:00] Me: Hello there.\n"
+    assert any("Copied" in t for t in _texts(w))
+    w.close()
+
+
+def test_without_a_tray_the_panel_has_the_menu_and_closing_only_minimises():
+    from PySide6.QtWidgets import QMenu, QToolButton
+    from localrecorder.windows import Panel
+    app = _app()
+    menu = QMenu()
+    menu.addAction("Search...")
+    p = Panel(menu=menu)
+    p.show_at(100, 100)
+    button, = [b for b in p.findChildren(QToolButton) if b.text() == "\u2630"]
+    assert button.menu() is menu
+    p.close()
+    app.processEvents()
+    assert p.isMinimized() and p.isVisible()
+
+
+def test_with_a_tray_the_panel_has_no_menu_button():
+    from PySide6.QtWidgets import QToolButton
+    from localrecorder.windows import Panel
+    _app()
+    p = Panel()
+    assert not [b for b in p.findChildren(QToolButton) if b.text() == "\u2630"]
+
+
+def test_without_a_tray_the_panel_still_stays_in_view_while_recording():
+    from PySide6.QtWidgets import QMenu
+    from localrecorder.windows import Panel
+    app = _app()
+    p = Panel(menu=QMenu())
+    p.can_close = lambda: False      # recording
+    p.show_at(100, 100)
+    p.close()
+    app.processEvents()
+    assert p.isVisible() and not p.isMinimized()
+
+
+def test_without_a_tray_minimising_while_recording_brings_the_panel_back():
+    from PySide6.QtWidgets import QMenu
+    from localrecorder.windows import Panel
+    app = _app()
+    p = Panel(menu=QMenu())
+    p.can_close = lambda: False
+    p.show_at(100, 100)
+    p.showMinimized()
+    for _ in range(3):
+        app.processEvents()
+    assert not p.isMinimized()

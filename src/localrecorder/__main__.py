@@ -1,5 +1,6 @@
 """localrecorder            start the app (or show the running one)
 localrecorder toggle     start or stop recording in the running app (for a global shortcut)
+localrecorder mark       mark this moment in the recording being made
 localrecorder transcribe <recording.wav>   write its transcript, without the app"""
 import sys
 
@@ -16,6 +17,8 @@ def main(argv=None):
             return 0
         # Not running: start it; the shortcut then starts a recording.
         return _run(start_recording=True)
+    if cmd == "mark":
+        return 0 if instance.send("mark") else 1
     if cmd == "transcribe":
         return _transcribe_cli(argv[1:])
     if cmd:
