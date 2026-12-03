@@ -175,6 +175,11 @@ multilingual-e5-small and -base: e5 missed doctor → hospital and Norwegian →
 pulled in filler. Exact matches stay first; the rest follow under **Similar** (mockup A,
 2026-12-03), so there is no mode to pick.
 
+0.5.1: a line also counts when it stands out by itself (3.5 standard deviations over every line
+of four words or more), not only with its neighbours. In the same call, "very expensive"
+missed "Claude is crazy expensive, right?": the best line alone (4.7), but its neighbours
+were about something else and pulled the stretch to 3.4. Doctor → hospital is unchanged.
+
 ### 12. Each side evened out on playback, the file left alone (0.5.0)
 
 A headset microphone was about 6 dB louder than the call and clipped (217 half-seconds at full

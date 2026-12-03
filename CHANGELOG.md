@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 - 2026-12-03
+
+- Search: a line that matches by itself is now listed under Similar even when the talk around
+  it is about something else ("very expensive" now finds "Claude is crazy expensive").
+
 ## 0.5.0 - 2026-12-03
 
 - Search: lines that mean the same as the words typed are listed after the exact matches,

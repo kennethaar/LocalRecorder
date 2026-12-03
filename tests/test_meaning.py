@@ -70,6 +70,15 @@ def test_exact_matches_are_not_repeated_under_similar(folder):
     assert [h.wav for h in hits] == [old]
 
 
+def test_a_line_is_found_even_when_its_neighbours_are_about_something_else(tmp_path):
+    # "Claude is crazy expensive" was missed for "very expensive": the talk around it was not.
+    talk = "The doctor and the nurse at the hospital said the doctor was busy."
+    wav = meeting(tmp_path, "2026-12-03 182600 - Weekly - 3EB1B383",
+                  FILLER * 4 + [talk, "I mean, we paid that invoice, right?", talk] + FILLER * 4)
+    hits = similar(tmp_path, "money")
+    assert [(h.wav, [s.text for _, s in h.lines]) for h in hits] == [(wav, ["I mean, we paid that invoice, right?"])]
+
+
 def test_nothing_similar_shows_nothing(folder):
     assert similar(folder[0], "zebra") == []
 

@@ -162,18 +162,28 @@ def similar(model, folder, query, exact) -> list[transcript.MeetingHits]:
         return []
     q = model.embed(["%s" % query.strip()])[0].astype(np.float32)
     scores = [(index[1] @ q, index[0] @ q) for _, _, index in found]
-    pool = np.concatenate([s for s, _ in scores])
-    mean, spread = float(pool.mean()), float(pool.std()) or 1.0
+    long_enough = [np.array([len(re.findall(r"\w+", s.text)) >= MIN_WORDS for s in segs], bool)
+                   for _, segs, _ in found]
+
+    def standing(values):
+        pool = np.concatenate(values)
+        return float(pool.mean()), float(pool.std()) or 1.0
+    around_mean, around_spread = standing([s for s, _ in scores])
+    # Lines alone are measured against lines that could be shown, not against "Yes." and "Right."
+    alone_mean, alone_spread = standing([a[ok] for (_, a), ok in zip(scores, long_enough)] or [np.zeros(1)])
     picked = []
-    for (wav, segs, _), (around, alone) in zip(found, scores):
+    for (wav, segs, _), (around, alone), ok in zip(found, scores, long_enough):
         skip = exact.get(wav, set())
-        z = (around - mean) / spread
+        # A line stands out with its neighbours, or by itself when the talk around it is about
+        # something else ("Claude is crazy expensive" among lines that were not about cost).
+        z = np.maximum((around - around_mean) / around_spread,
+                       np.where(ok, (alone - alone_mean) / alone_spread, -np.inf))
         # Neighbours match together, since each stretch holds its neighbours. Of each run, the
         # line that matches best by itself; a run around an exact match is that match.
         run = []
         for i in [int(k) for k in np.flatnonzero(z >= Z_MIN)] + [None]:
             if run and (i is None or i != run[-1] + 1):
-                shown = [k for k in run if len(re.findall(r"\w+", segs[k].text)) >= MIN_WORDS]
+                shown = [k for k in run if ok[k]]
                 if shown and not skip & set(run):
                     best = max(shown, key=lambda k: alone[k])
                     picked.append((float(z[best]), wav, best, segs[best]))
