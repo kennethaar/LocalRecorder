@@ -23,6 +23,9 @@ if /i "%~1"=="toggle" if exist "%ENV%\Scripts\pythonw.exe" (
   exit /b 0
 )
 
+echo Starting Local Recorder...
+echo This window closes by itself.
+
 set "UV=%DATA%\uv\uv.exe"
 where uv >nul 2>&1 && for /f "delims=" %%u in ('where uv') do if not exist "%UV%" set "UV=%%u"
 if exist "%UV%" goto :have_uv
@@ -54,8 +57,8 @@ set "UV=%DATA%\uv\uv.exe"
 
 :have_uv
 if not exist "%ENV%\Scripts\pythonw.exe" (
-  echo Getting ready. The first start takes a few minutes: it gets Python and the app's libraries.
-  echo This window closes by itself when the app starts.
+  echo.
+  echo The first start takes a few minutes: it gets Python and the app's libraries.
   echo %DATE% %TIME% First start: getting Python and the app's libraries>>"%LOG%"
 )
 "%UV%" sync --project "%APP%" --extra transcribe --python 3.12 --quiet >>"%LOG%" 2>&1

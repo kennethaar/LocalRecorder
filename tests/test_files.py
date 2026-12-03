@@ -174,3 +174,11 @@ def test_reader_gives_16khz_channels_and_filters_what_whisper_cannot_use(tmp_pat
     edge = l[16000 * 59:16000 * 61]
     assert 0.48 < np.abs(edge).max() < 0.52                # no click at the block edge
     assert np.abs(r[1000:-1000]).max() < 0.01
+
+
+def test_tray_toast_is_shown_once_and_remembered(private_home):
+    s = Settings.load()
+    assert not s.told_tray
+    s.told_tray = True
+    s.save()
+    assert Settings.load().told_tray

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.2 - 2026-12-03
+
+- Transcribe: on Windows the transcriber now really runs below normal priority, so a call or
+  a new recording comes first. Before, the request quietly failed.
+- Transcribe: uses every core when no recording is running, half while one is.
+- Settings: the language choice says English - faster or Another language - 3 times slower,
+  and that writing down on this PC is private, but slower. It no longer promises a time.
+- Rename: works while a recording is being transcribed; the new name is used when it is done.
+- Recording window: stays inside the screen when it opens where the panel was, or grows, so
+  its button is always in view.
+- Install: the start window on Windows says Starting Local Recorder instead of staying blank.
+- Tray: the first time the panel or the recording window is closed, a message says the app is
+  still running in the tray.
+
 ## 0.4.1 - 2026-12-03
 
 - Install: localrecorder.cmd starts the app on Windows the same way the Linux launcher does

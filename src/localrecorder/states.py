@@ -138,3 +138,9 @@ def search_summary(query: str, lines: int, meetings: int) -> str:
     if not lines:
         return "No transcript has all of these words."
     return "%d line%s in %d meeting%s" % (lines, "" if lines == 1 else "s", meetings, "" if meetings == 1 else "s")
+
+
+MODEL_CHOICES = ("English - faster", "Another language - 3 times slower")
+MODEL_NOTE = "Written down on this PC: private, but slower."
+TRAY_TOAST = ("Local Recorder is still running",
+              "It records your calls from the tray.\nClick the tray icon to open it.")

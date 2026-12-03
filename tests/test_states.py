@@ -66,3 +66,13 @@ def test_search_summary():
     assert states.search_summary("zebra", 0, 0) == "No transcript has all of these words."
     assert states.search_summary("budget", 1, 1) == "1 line in 1 meeting"
     assert states.search_summary("budget", 5, 3) == "5 lines in 3 meetings"
+
+
+def test_language_choice_promises_no_time_and_says_local_is_private_but_slower():
+    assert states.MODEL_CHOICES == ("English - faster", "Another language - 3 times slower")
+    assert states.MODEL_NOTE == "Written down on this PC: private, but slower."
+
+
+def test_first_close_says_the_app_is_still_in_the_tray():
+    assert states.TRAY_TOAST == ("Local Recorder is still running",
+                                 "It records your calls from the tray.\nClick the tray icon to open it.")

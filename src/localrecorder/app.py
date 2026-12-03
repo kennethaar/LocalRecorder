@@ -18,6 +18,7 @@ from .paths import app_dir, log_path
 from .settings import Settings
 from .txqueue import Queue
 from .player import Player
+from .transcribe import thread_count
 from .windows import Notice, Panel, SearchWindow, SettingsDialog, TranscriptWindow, Welcome
 
 
@@ -65,6 +66,7 @@ class App(QObject):
         self.tx_started = 0.0
         self.tx_error = ""
         self.tx_done = False
+        self.tx_rename = ""         # a name given with Rename while transcribing; applied when it ends
         self.tx_tsv = app_dir() / "transcribe.tsv"
         self.queue = Queue(app_dir() / "queue.json")
         self.notice_wav = ""
@@ -77,11 +79,13 @@ class App(QObject):
         self.panel.rename.connect(lambda: self.rename(None))
         self.panel.can_close = lambda: self.state not in ("Recording", "Starting", "Saving")
         self.panel.moved.connect(self.remember_place)
+        self.panel.closed.connect(self.tell_tray)
         self.notice = Notice()
         self.notice.primary.connect(self.notice_primary)
         self.notice.show_file.connect(lambda: show_in_folder(self.notice_wav))
         self.notice.again.connect(self.transcribe_again)
         self.notice.rename.connect(lambda: self.rename(self.notice_wav))
+        self.notice.closed.connect(self.tell_tray)
 
         self.icons = {k: tray_icon(k) for k in ("idle", "recording")}
         self.tray = QSystemTrayIcon(self.icons["idle"])
@@ -334,9 +338,8 @@ class App(QObject):
 
     def rename(self, wav):
         """wav None: the recording being made; the name is given when it is saved."""
-        current = self.title_now() if wav is None else naming.recording_title(Path(wav))[0]
-        if wav is not None and self.tx_state == "Working" and wav == self.tx_wav:
-            return
+        busy = wav is not None and self.tx is not None and wav == self.tx_wav
+        current = self.title_now() if wav is None else (busy and self.tx_rename) or naming.recording_title(Path(wav))[0]
         title, ok = QInputDialog.getText(None, "Rename recording", "Name", text=current)
         if not ok or not title.strip():
             return
@@ -344,16 +347,42 @@ class App(QObject):
             self.pending_title = title.strip()
             self.panel.set_name(self.pending_title)
             return
+        if busy:   # the transcriber has the file: renamed when it is done
+            self.tx_rename = title.strip()
+            say("Rename to '%s' when the transcript is done" % self.tx_rename)
+            self.update_notice()
+            return
+        self.rename_file(wav, title)
+
+    def rename_file(self, wav, title):
         new = naming.rename_recording(Path(wav), title)
         if new is None:
             QMessageBox.information(None, "Rename", "A recording with that name is there already, or the file is in use.")
-            return
+            return None
+        say("Renamed to %s" % new)
+        if self.tx_wav == wav:
+            self.tx_wav = str(new)
         self.queue.waiting = [str(new) if w == wav else w for w in self.queue.waiting]
         if self.s.latest == wav:
             self.s.latest = str(new)
             self.s.save()
-        self.notice_wav = str(new)
+        if self.notice_wav == wav:
+            self.notice_wav = str(new)
         self.update_notice()
+        return str(new)
+
+    def apply_tx_rename(self, wav):
+        """Returns the recording's path, renamed if a name was given while transcribing."""
+        title, self.tx_rename = self.tx_rename, ""
+        return (title and wav and self.rename_file(wav, title)) or wav
+
+    def tell_tray(self):
+        """The first time a window is closed, say the app goes on in the tray."""
+        if self.s.told_tray:
+            return
+        self.s.told_tray = True
+        self.s.save()
+        self.tray.showMessage(*states.TRAY_TOAST)
 
     def recover(self):
         """Recordings left unfinished by a crash or power loss get their sizes repaired and the
@@ -470,6 +499,8 @@ class App(QObject):
         kind = "Incomplete" if naming.is_incomplete(Path(wav)) else "Saved"
         v = states.notice_view(kind, tx)
         name, when = naming.recording_title(Path(wav))
+        if tx == "busy" and self.tx_rename:
+            name = self.tx_rename
         note = getattr(self, "notice_note", "") if tx == "" else ""
         when = "\n".join(x for x in (when, note) if x)
         line, percent = "", None
@@ -483,7 +514,7 @@ class App(QObject):
             line = "Number %d in line. It starts by itself." % (self.queue.waiting.index(wav) + 1)
         elif tx == "failed":
             line = self.tx_error
-        self.notice.show_view(v.heading, name, when, tx not in ("busy",), v.primary, v.again, line, percent)
+        self.notice.show_view(v.heading, name, when, True, v.primary, v.again, line, percent)
 
     def notice_primary(self):
         wav = self.notice_wav
@@ -567,11 +598,13 @@ class App(QObject):
         hint = "" if hint == "Recording" else hint
         self.tx_wav, self.tx_state, self.tx_step, self.tx_percent = wav, "Working", 1, 0
         self.tx_download, self.tx_error, self.tx_started = "", "", time.monotonic()
+        self.tx_rename = ""
         say("Transcribe %s with %s" % (wav, self.s.model))
         self.tx = QProcess(self)
         self.tx.readyReadStandardOutput.connect(self.transcribe_output)
         self.tx.finished.connect(self.transcribe_finished)
-        self.tx.start(child_python()[0], child_python()[1:] + ["localrecorder.transcribe", wav, str(self.tx_tsv), "--hint", hint, "--model", self.s.model])
+        self.tx.start(child_python()[0], child_python()[1:] + ["localrecorder.transcribe", wav, str(self.tx_tsv), "--hint", hint, "--model", self.s.model,
+                       "--threads", str(thread_count(recording=self.state != "Ready"))])
         self.save_queue()
         self.show_state()
         self.update_notice()
@@ -606,6 +639,7 @@ class App(QObject):
                 txt = transcript.write(Path(wav), self.tx_tsv)
                 self.tx_state = ""
                 say("Transcript ready: %s" % txt)
+                wav = self.apply_tx_rename(wav)
                 self.tray.showMessage(APP_NAME, "Transcript ready: " + naming.recording_title(Path(wav))[0])
             except Exception as e:
                 self.tx_state, self.tx_error = "Error", "Could not write the transcript: %s" % e
@@ -616,6 +650,7 @@ class App(QObject):
             self.tx_error = self.tx_error or "The transcriber stopped (exit %s). The log has the details." % code
             say("Transcription failed: %s" % self.tx_error)
             self.tray.showMessage(APP_NAME, "Transcription failed: " + self.tx_error, QSystemTrayIcon.MessageIcon.Warning)
+        self.apply_tx_rename(wav)
         self.save_queue()
         self.show_state()
         self.update_notice()
@@ -629,6 +664,7 @@ class App(QObject):
             proc.kill()
             proc.waitForFinished(3000)
             proc.deleteLater()
+            self.apply_tx_rename(self.tx_wav)
         self.show_state()
 
     def transcribe_next(self):

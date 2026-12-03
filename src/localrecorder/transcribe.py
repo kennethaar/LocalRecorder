@@ -255,12 +255,24 @@ def rows_of(segments, speaker):
     return rows
 
 
+def thread_count(recording, cpus=None):
+    """Every core when no recording runs; half while one does, to leave the PC free for the
+    call. The transcriber runs below normal priority either way."""
+    cpus = cpus or os.cpu_count() or 2
+    return max(1, cpus // 2) if recording else cpus
+
+
 def lower_priority():
     """Below normal priority: a new recording may start while this runs."""
     try:
         if sys.platform == "win32":
+            # The handle types must be declared: by default ctypes cuts the process handle
+            # to 32 bits on 64-bit Windows, and the call quietly fails.
             import ctypes
-            k = ctypes.windll.kernel32
+            from ctypes import wintypes
+            k = ctypes.WinDLL("kernel32")
+            k.GetCurrentProcess.restype = wintypes.HANDLE
+            k.SetPriorityClass.argtypes = (wintypes.HANDLE, wintypes.DWORD)
             k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)
         else:
             os.nice(10)
@@ -269,7 +281,7 @@ def lower_priority():
 
 
 # ------------------------------------------------------------------ main
-def main(wav, out, hint="", model_name="large-v3-turbo", work_dir=None):
+def main(wav, out, hint="", model_name="large-v3-turbo", work_dir=None, threads=None):
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     # The Xet backend writes the model only when it is complete, so its progress cannot be seen
     # and a slow but healthy download would look stuck. Plain HTTP writes as it goes.
@@ -299,7 +311,7 @@ def main(wav, out, hint="", model_name="large-v3-turbo", work_dir=None):
     if to_write:
         from faster_whisper import BatchedInferencePipeline, WhisperModel
         path = get_speech_model(model_name)
-        threads = max(1, (os.cpu_count() or 2) // 2)   # leaves the PC free for the call
+        threads = threads or thread_count(recording=True)
         emit(state="Working", percent=0, step=1, detail="Loading the speech model")
         t = time.time()
         model = WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=threads)
@@ -364,9 +376,10 @@ def cli(argv=None):
     p.add_argument("out")
     p.add_argument("--hint", default="")
     p.add_argument("--model", default="large-v3-turbo")
+    p.add_argument("--threads", type=int, default=0)
     a = p.parse_args(argv)
     try:
-        main(a.wav, a.out, a.hint, a.model)
+        main(a.wav, a.out, a.hint, a.model, threads=a.threads or None)
         return 0
     except BaseException as e:
         import traceback

@@ -8,7 +8,7 @@ from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
                                QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
-from . import APP_NAME, devices
+from . import APP_NAME, devices, states
 
 DOT = "·"
 QUIET = "color: palette(placeholder-text);"
@@ -48,6 +48,7 @@ def _bar():
 class Floating(QWidget):
     """A small window that stays on top and never takes focus."""
     moved = Signal(int, int)
+    closed = Signal()   # hidden by its X: the app goes on in the tray
 
     def __init__(self):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
@@ -62,6 +63,7 @@ class Floating(QWidget):
         e.ignore()
         if self.can_close():
             self.hide()
+            self.closed.emit()
 
     def moveEvent(self, e):
         super().moveEvent(e)
@@ -71,6 +73,19 @@ class Floating(QWidget):
     def fit(self):
         self.box.activate()
         self.adjustSize()
+        if self.isVisible():
+            self.keep_on_screen()
+
+    def keep_on_screen(self):
+        """Moves the window, title bar included, inside the screen it is on. The recording
+        window opens where the panel was and is taller, so it could reach below the screen."""
+        f = self.frameGeometry()
+        screen = QGuiApplication.screenAt(f.center()) or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry()
+        dx = max(area.left() - f.left(), min(0, area.right() - f.right()))
+        dy = max(area.top() - f.top(), min(0, area.bottom() - f.bottom()))
+        if dx or dy:
+            self.move(self.x() + dx, self.y() + dy)
 
     def show_at(self, x=-1, y=-1):
         self.fit()
@@ -79,6 +94,7 @@ class Floating(QWidget):
             x, y = screen.right() - self.width() - 24, screen.bottom() - self.height() - 24
         self.move(x, y)
         self.show()
+        self.keep_on_screen()
         self.raise_()
 
 
@@ -287,9 +303,10 @@ class SettingsDialog(QDialog):
         lay.addSpacing(8)
         lay.addWidget(_label("Meetings are mostly in"))
         self.model = QComboBox()
-        self.model.addItems(["English - about as long as the meeting", "Another language - about 3 times as long"])
+        self.model.addItems(list(states.MODEL_CHOICES))
         self.model.setCurrentIndex(1 if s.model == "large-v3" else 0)
         lay.addWidget(self.model)
+        lay.addWidget(_label(states.MODEL_NOTE, quiet=True))
 
         # What the app does by itself. Only choices that work on this system are shown.
         from . import detect
