@@ -1,0 +1,769 @@
+"""The app: tray icon, panel and recording window, driving the capture helper and the transcriber
+as child processes that talk JSON lines over their stdout."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QProcess, QTimer, QUrl
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtNetwork import QLocalServer
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QSystemTrayIcon
+
+from . import APP_NAME, VERSION, detect, instance, log, naming, shortcut, states, transcript, wav
+from .paths import app_dir, log_path
+from .settings import Settings
+from .txqueue import Queue
+from .player import Player
+from .windows import Notice, Panel, SearchWindow, SettingsDialog, TranscriptWindow, Welcome
+
+
+def say(text):
+    log.write(text, "app")
+
+
+def child_python():
+    return [sys.executable, "-m"]
+
+
+class App(QObject):
+    def __init__(self, qapp):
+        super().__init__()
+        self.qapp = qapp
+        first = not Settings.exists()
+        self.s = Settings.load()
+        self.state = "Ready"
+        self.phase = ""
+        # Calls: what the check sees, the app in the call, whether this recording started for it,
+        # Discard clicked, when it stops by itself after the call ended, and the next part's phase.
+        self.call = detect.CallWatch()
+        self.call_app = ""
+        self.for_call = False
+        self.discarding = False
+        self.ends_at = 0.0
+        self.next_phase = ""
+        self.rec_path = None        # the .partial.wav being made
+        self.pending_title = ""     # a name given with Rename while recording
+        self.session_start = 0.0    # when the session's first part started
+        self.stop_at = states.LIMIT_MIN
+        self.warned = False
+        self.continuing = False
+        self.for_call_kept = False
+        self.closing = False
+        self.cap = None
+        self.cap_final = False
+        self.levels = (0, 0)
+        # Transcribing
+        self.tx = None
+        self.tx_wav = ""
+        self.tx_state = ""          # "", Working, Error
+        self.tx_step = self.tx_percent = 0
+        self.tx_download = ""
+        self.tx_started = 0.0
+        self.tx_error = ""
+        self.tx_done = False
+        self.tx_tsv = app_dir() / "transcribe.tsv"
+        self.queue = Queue(app_dir() / "queue.json")
+        self.notice_wav = ""
+        self.players = {}           # wav -> its open transcript window
+
+        self.panel = Panel()
+        self.panel.action.connect(self.toggle)
+        self.panel.other.connect(self.second_button)
+        self.panel.tell.connect(self.tell_others)
+        self.panel.rename.connect(lambda: self.rename(None))
+        self.panel.can_close = lambda: self.state not in ("Recording", "Starting", "Saving")
+        self.panel.moved.connect(self.remember_place)
+        self.notice = Notice()
+        self.notice.primary.connect(self.notice_primary)
+        self.notice.show_file.connect(lambda: show_in_folder(self.notice_wav))
+        self.notice.again.connect(self.transcribe_again)
+        self.notice.rename.connect(lambda: self.rename(self.notice_wav))
+
+        self.icons = {k: tray_icon(k) for k in ("idle", "recording")}
+        self.tray = QSystemTrayIcon(self.icons["idle"])
+        self.tray.setToolTip(APP_NAME)
+        self.menu = QMenu()
+        self.menu.aboutToShow.connect(self.build_menu)
+        self.tray.setContextMenu(self.menu)
+        self.tray.activated.connect(self.tray_click)
+        self.tray.show()
+
+        self.server = QLocalServer(self)
+        instance.listen(self.server, self.command)
+
+        say("Started v%s (Python %s, Qt platform %s) from %s" % (VERSION, sys.version.split()[0], QGuiApplication.platformName(), Path(__file__).parent))
+        self.recover()
+        self.timer = QTimer(self, interval=200, timeout=self.tick)
+        self.timer.start()
+        self.call_timer = QTimer(self, interval=2000, timeout=self.detect_call)
+        self.call_timer.start()
+        self.queue.load()
+        if self.queue.waiting:
+            say("Going on with %d recording(s) to transcribe" % len(self.queue.waiting))
+            QTimer.singleShot(5000, self.transcribe_next)
+        if first:
+            QTimer.singleShot(0, self.welcome)
+        self.show_state()
+        self.panel.show_at(self.s.x, self.s.y)
+
+    # ------------------------------------------------------------ first start, settings
+    def welcome(self):
+        w = Welcome(self.s.shortcut)
+        w.exec()
+        self.s.only_me = w.only_me
+        self.s.save()
+        say("First start: record %s" % ("only me" if w.only_me else "me and the others"))
+        if detect.autostart_supported():
+            detect.set_autostart(True)   # calls are recorded only while the app runs
+        ok, text = shortcut.register(self.s.shortcut)
+        say("Shortcut %s: %s" % (self.s.shortcut, text))
+
+    def settings(self):
+        d = SettingsDialog(self.s, recording=self.state in ("Recording", "Starting"))
+        d.open_log.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_path()))))
+        d.restart.connect(self.restart)
+        d.change_shortcut.connect(lambda: shortcut.open_settings(self.s.shortcut))
+        if d.exec():
+            self.s = d.values()
+            if detect.autostart_supported() and d.autostart is not None:
+                detect.set_autostart(d.autostart.isChecked())
+            self.s.save()
+            say("Settings saved: folder %s, %s, mic %s, speakers %s, model %s" % (
+                self.s.folder, "only me" if self.s.only_me else "me and the others",
+                self.s.microphone_name or "default", self.s.speakers_name or "all", self.s.model))
+            self.show_state()
+
+    def remember_place(self, x, y):
+        self.s.x, self.s.y = x, y
+        QTimer.singleShot(500, self.s.save)
+
+    # ------------------------------------------------------------ recording
+    def toggle(self):
+        if self.state in ("Recording", "Starting"):
+            self.stop()
+        elif self.state == "Saving":
+            self.show_panel()
+        else:
+            self.start()
+
+    def start(self, title=""):
+        if self.cap is not None:
+            return
+        self.phase = ""
+        self.for_call = False
+        if not self.continuing:
+            self.session_start, self.stop_at, self.warned = 0.0, states.LIMIT_MIN, False
+        try:
+            folder = Path(self.s.folder)
+            folder.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(folder).free < 512 * 2**20:
+                raise RuntimeError("Less than 512 MB free. Choose another folder in Settings.")
+            probe = folder / (".write-test-%d" % os.getpid())
+            probe.write_text("test")
+            probe.unlink()
+        except Exception as e:
+            say("Cannot start recording: %s" % e)
+            self.attention("Cannot start recording", str(e))
+            return
+        self.rec_path = naming.new_recording(folder, self.pending_title or title)
+        say("Start recording: %s%s%s%s" % (self.rec_path, ", microphone " + self.s.microphone_name if self.s.microphone else "",
+                                           ", speakers " + self.s.speakers_name if self.s.speakers else "", ", only me" if self.s.only_me else ""))
+        args = ["localrecorder.capture", str(self.rec_path)]
+        if self.s.microphone:
+            args += ["--mic", self.s.microphone]
+        if self.s.speakers:
+            args += ["--speakers", self.s.speakers]
+        if self.s.only_me:
+            args.append("--only-me")
+        self.cap = QProcess(self)
+        self.cap_final = False
+        self.cap.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
+        self.cap.readyReadStandardOutput.connect(self.capture_output)
+        self.cap.finished.connect(self.capture_finished)
+        self.cap.start(child_python()[0], child_python()[1:] + args)
+        self.state = "Starting"
+        self.panel.set_recording(True, self.s.only_me, self.title_now())
+        self.show_state()
+        self.show_panel()
+
+    def stop(self):
+        if self.state not in ("Recording", "Starting") or self.cap is None:
+            return
+        say("Stop recording")
+        self.cap.write(b"stop\n")
+        self.phase = ""
+        self.state = "Saving"
+        self.show_state()
+
+    def second_button(self):
+        """The panel's second button: Discard, or Keep going."""
+        if self.phase == "Started":
+            say("Discard clicked")
+            self.discarding = True
+            self.stop()
+            self.panel.set_lines("Discarding...", "")
+        elif self.phase == "Ending":
+            self.phase = ""
+            self.for_call = False   # from now on it stops when you say
+            say("Keep going after the call ended")
+            self.show_state()
+        elif self.phase == "Limit":
+            self.keep_going()
+
+    def keep_going(self):
+        if self.phase != "Limit":
+            return
+        self.stop_at += states.LIMIT_MIN
+        self.warned = False
+        self.phase = ""
+        say("Keep going: the limit is now %d min" % self.stop_at)
+        self.show_state()
+
+    def capture_output(self):
+        while self.cap is not None and self.cap.canReadLine():
+            line = bytes(self.cap.readLine()).decode("utf-8", "replace").strip()
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if "levels" in msg:
+                self.levels = tuple(msg["levels"])
+                self.panel.set_levels(*self.levels)
+                continue
+            st = msg.get("state")
+            if st == "Recording" and self.state == "Starting":
+                self.state = "Recording"
+                if not self.session_start:
+                    self.session_start = time.monotonic()
+                self.show_state()
+            elif st in ("Saved", "Incomplete"):
+                self.cap_final = True
+                self.saved(Path(msg["path"]), st, msg.get("note", ""), msg.get("full", False))
+            elif st == "Error":
+                self.cap_final = True
+                say("Recording failed: %s" % msg.get("detail"))
+                self.attention("Recording failed", msg.get("detail", ""))
+
+    def capture_finished(self, code, _status):
+        self.capture_output()
+        cap, self.cap = self.cap, None
+        if cap is not None:
+            err = bytes(cap.readAllStandardError()).decode("utf-8", "replace").strip()
+            if err:
+                say("Capture helper said: " + err[-2000:])
+            cap.deleteLater()
+        if not self.cap_final and self.state in ("Recording", "Starting", "Saving"):
+            say("The capture helper closed while %s, without saying why (exit %s)" % (self.state, code))
+            self.attention("Recording stopped", "Look in the recording folder for rescued audio.")
+        if self.continuing and self.state == "Ready":
+            self.start()
+            if self.state == "Starting":
+                self.phase = self.next_phase or "Next"
+                self.for_call = self.next_phase == "Again" or self.for_call_kept
+            self.continuing = False
+            self.next_phase = ""
+        if self.closing and self.cap is None:
+            self.qapp.exit(0)   # quit() would ask the windows, and the panel says no
+
+    def saved(self, path, kind, note, full):
+        minutes = (time.monotonic() - self.session_start) / 60 if self.session_start else 0
+        by_itself = self.state == "Recording"   # Stop and Discard go through Saving
+        if self.discarding:
+            self.discarding = False
+            if detect.discard(path):
+                say("Discarded: %s is in the Trash" % path)
+                self.state, self.phase, self.for_call, self.pending_title = "Ready", "", False, ""
+                self.panel.set_recording(False)
+                self.show_state()
+                self.panel.set_lines("Discarded", "It is in the Trash, if you want it back.")
+                return
+            say("Could not move %s to the Trash: kept" % path)
+        nxt = full and kind == "Saved" and minutes < self.stop_at
+        # A part that stopped early while the call is still on: go on in a new part at once.
+        again = kind == "Incomplete" and by_itself and bool(self.call.active)
+        self.for_call_kept = self.for_call
+        if self.pending_title:
+            new = naming.rename_recording(path, self.pending_title)
+            say(("Renamed to %s" % new) if new else "Could not rename to '%s'" % self.pending_title)
+            path = new or path
+            if not nxt:
+                self.pending_title = ""
+        self.s.latest = str(path)
+        self.s.save()
+        self.state = "Ready"
+        self.phase = ""
+        self.panel.set_recording(False)
+        self.show_state()
+        x, y = self.panel.x(), self.panel.y()
+        if not (nxt or again) and self.panel.isVisible():
+            self.panel.hide()
+        self.open_notice(str(path), x, y, note)
+        QTimer.singleShot(100, lambda p=str(path): self.start_checked(p, auto=True))
+        if nxt or again:
+            say("The file is full: the session goes on in a new part" if nxt else
+                "The recording stopped early during a call: starting again")
+            self.next_phase = "" if nxt else "Again"
+            self.continuing = True   # starts when the helper has exited
+
+    def attention(self, status, detail):
+        self.state = "Attention required"
+        self.phase = ""
+        self.pending_title = ""
+        self.panel.set_recording(False)
+        self.panel.set_lines(status, detail)
+        self.panel.set_buttons("Start recording")
+        self.show_panel()
+        self.tray.showMessage(APP_NAME, "%s. %s" % (status, detail), QSystemTrayIcon.MessageIcon.Warning)
+        self.state = "Ready"
+
+    def title_now(self):
+        if self.pending_title:
+            return self.pending_title
+        if self.rec_path:
+            return naming.recording_title(naming.final_path(self.rec_path, "Saved"))[0]
+        return "Recording"
+
+    def tell_others(self):
+        QGuiApplication.clipboard().setText(states.TELL_NOTICE)
+        self.panel.set_told(True)
+        say("Tell the others: notice copied")
+
+    def rename(self, wav):
+        """wav None: the recording being made; the name is given when it is saved."""
+        current = self.title_now() if wav is None else naming.recording_title(Path(wav))[0]
+        if wav is not None and self.tx_state == "Working" and wav == self.tx_wav:
+            return
+        title, ok = QInputDialog.getText(None, "Rename recording", "Name", text=current)
+        if not ok or not title.strip():
+            return
+        if wav is None:
+            self.pending_title = title.strip()
+            self.panel.set_name(self.pending_title)
+            return
+        new = naming.rename_recording(Path(wav), title)
+        if new is None:
+            QMessageBox.information(None, "Rename", "A recording with that name is there already, or the file is in use.")
+            return
+        self.queue.waiting = [str(new) if w == wav else w for w in self.queue.waiting]
+        if self.s.latest == wav:
+            self.s.latest = str(new)
+            self.s.save()
+        self.notice_wav = str(new)
+        self.update_notice()
+
+    def recover(self):
+        """Recordings left unfinished by a crash or power loss get their sizes repaired and the
+        name " - Recovered incomplete". One that cannot be repaired is left as it is."""
+        try:
+            partials = list(Path(self.s.folder).glob("*.partial.wav"))
+        except OSError:
+            return
+        for p in partials:
+            if wav.recover(p):
+                final = naming.final_path(p, "Recovered")
+                try:
+                    p.rename(final)
+                    say("Recovered %s" % final)
+                except OSError as e:
+                    say("Could not rename recovered %s: %s" % (p, e))
+            else:
+                say("Left as it is, not a recording this app can repair: %s" % p)
+
+    # ------------------------------------------------------------ the 200 ms tick
+    def tick(self):
+        if self.state == "Recording":
+            seconds = time.monotonic() - (self.session_start or time.monotonic())
+            step = states.limit_step(seconds / 60, self.stop_at, self.warned)
+            if step == "warn":
+                self.warned = True
+                self.phase = "Limit"
+                say("Time limit in 30 min: asked to keep going")
+                self.show_panel()
+                self.tray.showMessage(APP_NAME, "The recording stops at %s. Click Keep going on the panel to record 4 more hours."
+                                      % states.limit_clock(self.stop_at))
+            elif step == "stop":
+                say("Time limit reached after %d min: stop" % self.stop_at)
+                self.stop()
+            if self.phase == "Ending" and time.monotonic() >= self.ends_at:
+                say("A minute after the call ended: stop")
+                self.stop()
+            self.show_state()
+        if self.tx_state == "Working" and self.notice.isVisible() and self.notice_wav == self.tx_wav:
+            self.update_notice()
+
+    def show_state(self):
+        if self.state == "Recording":
+            el = states.elapsed_text(time.monotonic() - (self.session_start or time.monotonic()))
+            v = states.recording_lines(el, self.s.shortcut, self.phase, self.stop_at, self.call_app,
+                                       max(0, round(self.ends_at - time.monotonic())))
+            self.tray.setToolTip("%s\nRecording: %s" % (APP_NAME, el))
+            self.tray.setIcon(self.icons["recording"])
+        else:
+            v = states.panel_lines(self.state, self.s.shortcut)
+            line = states.tray_status(self.tx_state == "Working", self.tx_step, self.tx_percent)
+            self.tray.setToolTip(APP_NAME + ("\n" + line if line else ""))
+            self.tray.setIcon(self.icons["recording"] if self.state in ("Starting", "Saving") else
+                              tray_icon("progress", self.tx_percent if self.tx_step > 2 else -1) if self.tx_state == "Working" else self.icons["idle"])
+        self.panel.set_lines(v.status, v.hint)
+        self.panel.set_buttons(v.primary, v.second)
+
+    # ------------------------------------------------------------ calls
+    def detect_call(self):
+        """Every 2 s. A call starting records at once, in view on the panel, with Discard. When
+        it ends, a recording started for it stops by itself a minute later unless Keep going."""
+        if not self.s.detect or not detect.available():
+            return
+        mine = {os.getpid()} | ({self.cap.processId()} if self.cap is not None else set())
+        event = self.call.feed(detect.current_call(mine))
+        if event is None:
+            return
+        kind, app = event
+        say("Call %s in %s" % (kind, app))
+        recording = self.state in ("Recording", "Starting")
+        if kind == "started":
+            self.call_app = app
+            if self.state == "Ready":
+                self.start(title="Call in " + app)
+                if self.state == "Starting":
+                    self.phase, self.for_call = "Started", True
+                    self.show_state()
+            elif recording and self.phase == "Ending":
+                self.phase = ""   # back in the call: no stop
+                self.show_state()
+        elif recording:
+            if self.for_call:
+                self.phase, self.ends_at = "Ending", time.monotonic() + 60
+            else:
+                self.phase = "Ended"
+            self.show_panel()
+            self.show_state()
+
+    def show_panel(self):
+        if not self.panel.isVisible():
+            self.panel.show_at(self.s.x, self.s.y)
+
+    # ------------------------------------------------------------ transcribing
+    def notice_tx(self, wav):
+        if wav in self.queue.waiting:
+            return "queued"
+        if wav == self.tx_wav and self.tx_state == "Working":
+            return "busy"
+        if wav == self.tx_wav and self.tx_state == "Error":
+            return "failed"
+        return "ready" if naming.transcript_path(Path(wav), "txt").exists() else ""
+
+    def open_notice(self, wav, x=-1, y=-1, note=""):
+        self.notice_wav = wav
+        self.notice_note = note
+        self.update_notice()
+        self.notice.show_at(x, y) if x >= 0 else self.notice.show_at(self.s.x, self.s.y)
+
+    def update_notice(self):
+        wav = self.notice_wav
+        if not wav:
+            return
+        tx = self.notice_tx(wav)
+        kind = "Incomplete" if naming.is_incomplete(Path(wav)) else "Saved"
+        v = states.notice_view(kind, tx)
+        name, when = naming.recording_title(Path(wav))
+        note = getattr(self, "notice_note", "") if tx == "" else ""
+        when = "\n".join(x for x in (when, note) if x)
+        line, percent = "", None
+        if tx == "busy":
+            minutes = (time.monotonic() - self.tx_started) / 60
+            line = states.transcribe_line(self.tx_step, self.tx_percent, minutes, self.tx_download)
+            if self.tx_step > 2 and self.tx_download:
+                line += "\n" + self.tx_download
+            percent = self.tx_percent if self.tx_step > 2 else -1
+        elif tx == "queued":
+            line = "Number %d in line. It starts by itself." % (self.queue.waiting.index(wav) + 1)
+        elif tx == "failed":
+            line = self.tx_error
+        self.notice.show_view(v.heading, name, when, tx not in ("busy",), v.primary, v.again, line, percent)
+
+    def notice_primary(self):
+        wav = self.notice_wav
+        tx = self.notice_tx(wav)
+        if tx == "queued":
+            self.queue.remove(wav)
+            say("Transcribe cancelled while waiting: %s" % wav)
+            self.save_queue()
+        elif tx == "busy":
+            say("Transcribe cancelled: %s" % wav)
+            self.stop_transcriber()
+            self.save_queue()   # cancelled: not picked up again after a restart
+            QTimer.singleShot(0, self.transcribe_next)
+        elif tx == "ready":
+            self.open_player(wav)
+        else:
+            self.start_checked(wav)
+        self.update_notice()
+
+    def open_search(self):
+        win = getattr(self, "search_window", None)
+        if win is None:
+            win = self.search_window = SearchWindow(Path(self.s.folder))
+            win.chosen.connect(lambda wav, i, q: self.open_player(wav, q, i))
+        win.folder = Path(self.s.folder)
+        win.search()   # new transcripts since it was last open
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        win.box.setFocus()
+
+    def open_player(self, wav, query="", line=-1):
+        """The transcript to read, search and listen to; from Search recordings, at that line
+        with the same words marked. Without its .srt (made by another tool), the text file opens
+        instead."""
+        txt = naming.transcript_path(Path(wav), "txt")
+        open_text = lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(txt)))
+        win = self.players.get(wav)
+        if win is not None and win.isVisible():
+            win.raise_()
+            win.activateWindow()
+            if line >= 0:
+                win.find_and_play(query, line)
+            return
+        try:
+            segs = transcript.parse_srt(naming.transcript_path(Path(wav), "srt").read_text(encoding="utf-8"))
+            player = Player(wav)
+        except (OSError, ValueError) as e:
+            say("Transcript player not available for %s (%s): opening the text file" % (wav, e))
+            open_text()
+            return
+        name, when = naming.recording_title(Path(wav))
+        title = "%s \u00b7 %s" % (name, when) if when else name
+        win = TranscriptWindow(title, segs, player, lambda: self.state not in ("Recording", "Starting", "Saving"), open_text)
+        self.players[wav] = win
+        win.show()
+        if line >= 0:
+            win.find_and_play(query, line)
+        say("Transcript player opened: %s (%d lines)" % (wav, len(segs)))
+
+    def transcribe_again(self):
+        if QMessageBox.question(None, "Transcribe again", "Make a new transcript? It replaces the one you have now.") == QMessageBox.StandardButton.Yes:
+            self.start_checked(self.notice_wav)
+
+    def start_checked(self, wav, auto=False):
+        if not Path(wav).exists():
+            if not auto:
+                QMessageBox.information(None, "Transcribe", "The recording is no longer in its folder, so it cannot be transcribed.")
+            return
+        busy = self.tx_state == "Working"
+        place = self.queue.place(wav, self.tx_wav, busy)
+        if place:
+            say("Transcribe waits, number %d in line: %s" % (place, wav))
+            self.save_queue()
+        elif not busy:
+            self.start_transcribe(wav)
+        self.update_notice()
+
+    def start_transcribe(self, wav):
+        hint = naming.recording_title(Path(wav))[0]
+        hint = "" if hint == "Recording" else hint
+        self.tx_wav, self.tx_state, self.tx_step, self.tx_percent = wav, "Working", 1, 0
+        self.tx_download, self.tx_error, self.tx_started = "", "", time.monotonic()
+        say("Transcribe %s with %s" % (wav, self.s.model))
+        self.tx = QProcess(self)
+        self.tx.readyReadStandardOutput.connect(self.transcribe_output)
+        self.tx.finished.connect(self.transcribe_finished)
+        self.tx.start(child_python()[0], child_python()[1:] + ["localrecorder.transcribe", wav, str(self.tx_tsv), "--hint", hint, "--model", self.s.model])
+        self.save_queue()
+        self.show_state()
+        self.update_notice()
+
+    def transcribe_output(self):
+        while self.tx is not None and self.tx.canReadLine():
+            try:
+                msg = json.loads(bytes(self.tx.readLine()).decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            st = msg.get("state")
+            if st == "Working":
+                self.tx_step, self.tx_percent = msg.get("step", 1), int(msg.get("percent", 0))
+                self.tx_download = msg.get("download", "")
+            elif st == "Done":
+                self.tx_done = True
+            elif st == "Error":
+                self.tx_error = msg.get("detail", "")
+        self.show_state()
+
+    def transcribe_finished(self, code, _status):
+        self.transcribe_output()
+        proc, self.tx = self.tx, None
+        if proc is None:
+            return
+        err = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
+        proc.deleteLater()
+        wav = self.tx_wav
+        if self.tx_done:
+            self.tx_done = False
+            try:
+                txt = transcript.write(Path(wav), self.tx_tsv)
+                self.tx_state = ""
+                say("Transcript ready: %s" % txt)
+                self.tray.showMessage(APP_NAME, "Transcript ready: " + naming.recording_title(Path(wav))[0])
+            except Exception as e:
+                self.tx_state, self.tx_error = "Error", "Could not write the transcript: %s" % e
+        elif self.tx_state == "Working":
+            if err:
+                say("Transcriber said: " + err[-3000:])
+            self.tx_state = "Error"
+            self.tx_error = self.tx_error or "The transcriber stopped (exit %s). The log has the details." % code
+            say("Transcription failed: %s" % self.tx_error)
+            self.tray.showMessage(APP_NAME, "Transcription failed: " + self.tx_error, QSystemTrayIcon.MessageIcon.Warning)
+        self.save_queue()
+        self.show_state()
+        self.update_notice()
+        QTimer.singleShot(0, self.transcribe_next)
+
+    def stop_transcriber(self):
+        proc, self.tx = self.tx, None
+        self.tx_state = ""
+        if proc is not None:
+            proc.finished.disconnect()
+            proc.kill()
+            proc.waitForFinished(3000)
+            proc.deleteLater()
+        self.show_state()
+
+    def transcribe_next(self):
+        if self.tx_state == "Working":
+            return
+        wav = self.queue.next()
+        if wav:
+            self.start_transcribe(wav)
+        self.save_queue()
+
+    def save_queue(self):
+        try:
+            self.queue.save(self.tx_wav, self.tx_state == "Working")
+        except OSError as e:
+            say("Could not save the transcribe line: %s" % e)
+
+    # ------------------------------------------------------------ tray
+    def build_menu(self):
+        m = self.menu
+        m.clear()
+        line = states.tray_status(self.tx_state == "Working", self.tx_step, self.tx_percent)
+        if line:
+            a = m.addAction(line)
+            a.triggered.connect(lambda: self.open_notice(self.tx_wav))
+            m.addSeparator()
+        m.addAction("Stop recording" if self.state in ("Recording", "Starting") else "Start recording", self.toggle)
+        m.addAction("Search...", self.open_search)
+        rec = m.addMenu("Recordings")
+        for p in naming.recent_recordings(Path(self.s.folder)):
+            name, when = naming.recording_title(p)
+            rec.addAction(("%s  %s  %s" % (name, "·", when.split(",")[-1].strip())) if when else name,
+                          lambda p=str(p): self.open_notice(p))
+        if rec.actions():
+            rec.addSeparator()
+        rec.addAction("Open folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.s.folder)))
+        m.addSeparator()
+        m.addAction("Settings", self.settings)
+        m.addAction("Help", self.help)
+        m.addAction("Exit", self.quit)
+
+    def tray_click(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            if self.state in ("Recording", "Starting", "Saving") or not (self.notice.isVisible() or self.panel.isVisible()):
+                self.show_panel()
+            elif self.panel.isVisible():
+                self.panel.hide()
+
+    def help(self):
+        QMessageBox.about(None, APP_NAME, (
+            "<b>%s %s</b><p>Record your calls. Get a transcript. Nothing leaves your PC.</p>"
+            "<ol><li>Join a call: recording starts by itself (Discard if you do not want it). Or press <b>%s</b>.</li><li>Press it again, or Stop.</li>"
+            "<li>The transcript is written for you. Open transcript when it is ready, and click "
+            "any line to hear the call from there. Space plays and pauses.</li></ol>"
+            "<p><b>Search</b> in this menu finds words in every transcript; Ctrl+F searches the one you have open.</p>"
+            "<p><b>Others</b> is what your speakers played, <b>Me</b> is your microphone. "
+            "A bar stays empty while someone talks? Pick the right device in Settings.</p>"
+            "<p>The others are not told automatically: click <b>Tell the others</b> on the panel.</p>")
+            % (APP_NAME, VERSION, self.s.shortcut))
+
+    def command(self, cmd):
+        say("Command: %s" % cmd)
+        if cmd == "toggle":
+            self.toggle()
+        elif cmd == "show":
+            self.show_panel()
+
+    def quit(self):
+        if self.state in ("Recording", "Starting", "Saving"):
+            say("Exit while recording: save first")
+            self.closing = True
+            self.stop()
+            return
+        self.qapp.exit(0)   # quit() would ask the windows, and the panel says no
+
+    def restart(self):
+        say("Restart")
+        self.quit()
+        if not self.closing:
+            subprocess.Popen(launcher_command(), start_new_session=True)
+
+
+def launcher_command():
+    launcher = os.environ.get("LOCALRECORDER_LAUNCHER")
+    return [launcher] if launcher else [sys.executable, "-m", "localrecorder"]
+
+
+def show_in_folder(wav):
+    """Opens the folder with the file selected, through the freedesktop file manager interface
+    where there is one."""
+    if sys.platform == "win32":
+        subprocess.Popen(["explorer", "/select,", wav])
+        return
+    try:
+        r = subprocess.run(["dbus-send", "--session", "--dest=org.freedesktop.FileManager1", "--type=method_call",
+                            "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems",
+                            "array:string:" + QUrl.fromLocalFile(wav).toString(), "string:"], timeout=3)
+        if r.returncode == 0:
+            return
+    except Exception:
+        pass
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(wav).parent)))
+
+
+def tray_icon(kind, percent=-1):
+    """idle: a dark red dot; recording: a bright red dot; progress: a ring that fills."""
+    pm = QPixmap(64, 64)
+    pm.fill(QColor(0, 0, 0, 0))
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if kind == "progress":
+        p.setPen(QPen(QColor(128, 128, 128, 160), 8))
+        p.drawEllipse(8, 8, 48, 48)
+        p.setPen(QPen(QColor(200, 30, 30), 8))
+        span = int(360 * 16 * (percent / 100 if percent >= 0 else 0.25))
+        p.drawArc(8, 8, 48, 48, 90 * 16, -span)
+    else:
+        p.setPen(QPen(QColor(255, 255, 255, 200), 3))
+        p.setBrush(QColor(230, 30, 30) if kind == "recording" else QColor(150, 30, 30))
+        p.drawEllipse(10, 10, 44, 44)
+    p.end()
+    return QIcon(pm)
+
+
+def run(start_recording=False):
+    # On Wayland an app may not keep a window on top, place it, or keep it from taking focus.
+    # The panel needs all three, so on Linux the app runs through XWayland unless told otherwise.
+    if sys.platform.startswith("linux") and os.environ.get("WAYLAND_DISPLAY") and "QT_QPA_PLATFORM" not in os.environ:
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
+    qapp = QApplication(sys.argv[:1])
+    qapp.setApplicationName("localrecorder")
+    qapp.setApplicationDisplayName(APP_NAME)
+    qapp.setDesktopFileName("localrecorder")
+    qapp.setQuitOnLastWindowClosed(False)
+    qapp.setWindowIcon(tray_icon("recording"))
+    app = App(qapp)
+    if start_recording:
+        QTimer.singleShot(500, app.start)
+    return qapp.exec()

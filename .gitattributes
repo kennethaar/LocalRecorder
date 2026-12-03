@@ -1,0 +1,2 @@
+localrecorder.cmd text eol=crlf
+localrecorder text eol=lf

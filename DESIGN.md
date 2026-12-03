@@ -1,0 +1,153 @@
+# Design: why Local Recorder is built this way
+
+Local Recorder is a rewrite of the Windows MeetingRecorder (AutoHotkey + PowerShell/C# +
+WhisperX) as one Python app for Linux and Windows. It started from the port analysis in
+`~/bin/LocalRecorderHermes/PORTING.md` (written by Hermes, 2026-12-02). Some of that plan is
+kept, and some is pushed back on. Each decision below says what was chosen, what it replaced,
+and why.
+
+## Kept from the Windows app (the parts that earned their place)
+
+- **The recording format.** One stereo WAV, 48 kHz, 16-bit, left = Others (what the speakers
+  played), right = Me (the microphone). File names stay
+  `yyyy-MM-dd HHmmss - <name> - <8 hex>.wav`, with `- Incomplete` / `- Recovered incomplete`.
+  So either app can transcribe the other's recordings, and folders can be shared.
+- **Two channels instead of speaker detection.** This is the core idea, and the research
+  (below) shows the best similar projects converged on it too.
+- **Clock-paced output.** Every device runs on its own clock. Output is paced by the PC clock,
+  0.3 s behind. A device running ahead loses up to 1 % of its oldest audio per read; one behind
+  is padded with silence. A silent speaker that delivers nothing still gets silence in the
+  file. `capture.py` is a direct port of `Capture.cs`'s `AudioFeed`.
+- **Crash safety.** The header is rewritten every second; a `.partial.wav` left by a crash is
+  repaired at the next start. The capture runs in its own process, and if the app dies the
+  helper saves what it has as `- Incomplete`.
+- **Resumable transcripts.** Each side is saved as a part when it is written down, so a crash
+  or Cancel resumes where it stopped. One transcription at a time; the line survives a
+  restart.
+- **Echo removal** (#27), with the original test cases, and one change. Lines are now split
+  where the words pause, which keeps the turns of a call in order. Because those short lines
+  have tight times, an echo line must now overlap what Others said (0.5 s slack), not merely
+  come within 2 s of it. The 2 s window deleted the user's own words when they repeated what
+  was just said ("I will send the budget report"). A missed echo leaves duplicate text; a
+  false one loses what you promised. The second is worse.
+- **The approved minimal UI** (2026-12-01): a one-button panel that never takes focus, one
+  window that turns from Recording saved into Transcribing into Transcript ready, Cancel always
+  visible, a 5-item tray menu, "Meetings are mostly in" instead of Fast/Accurate, the speaker
+  picker beside the mic picker, Tell the others, Only me, and the 4-hour limit with Keep
+  going.
+
+## Pushed back on
+
+### 1. One app on both systems, not AHK on Windows plus tkinter on Linux
+
+PORTING.md suggested prototyping "keep AHK on Windows, add a Linux tkinter front-end" first.
+That is two UIs forever, and every change twice, with tests in two languages. AutoHotkey also
+needs an install, which breaks the "drop a folder and run it" promise. Python runs on both, and
+so does everything below. **One codebase.**
+
+### 2. Qt (PySide6), not tkinter
+
+The panel has three hard requirements: stay on top, never take focus (the user is typing in a
+call), and a tray icon. tkinter has no tray; pystray on KDE Wayland is unreliable (PORTING.md
+already expected "panel only"). Qt's `QSystemTrayIcon` speaks KDE's StatusNotifierItem
+natively, and on Windows it is the normal tray. `WindowDoesNotAcceptFocus` and
+`WA_ShowWithoutActivating` give the never-takes-focus panel. Qt is ~100 MB, which is nothing
+next to a 1.6 GB speech model.
+
+**Wayland caveat, found while building.** A native Wayland client may not keep itself on top,
+place itself, or refuse focus. The compositor decides. So on Linux the app runs through
+XWayland (`QT_QPA_PLATFORM=xcb`) unless the user overrides it. PORTING.md did not cover this.
+
+### 3. One capture library for both systems, not `pw-record` subprocesses
+
+PORTING.md proposed spawning `pw-record`/`ffmpeg` for the mic and the monitor on Linux, and
+keeping NAudio on Windows. That gives two processes per recording, each on its own clock, and
+then stitching them. That is the drift problem `Capture.cs` solved, recreated outside the
+code that solved it. It also keeps two capture stacks.
+
+**SoundCard** (bastibe/SoundCard, BSD, 770★) records a speaker's loopback through WASAPI on
+Windows and the PulseAudio monitor on Linux (PipeWire's pulse server), with the same Python
+API. It was tested on this box: the monitor captured a played tone at exactly the level played,
+and the C920 on the other channel. With it the whole NAudio / `Capture.cs` / in-memory C#
+compile / `Backend.ps1 -Mode Setup` stack goes away.
+
+Known SoundCard loopback quirks on Windows (issues #166, #168): no data while nothing plays.
+The clock-paced writer already pads silence, which is exactly why `Capture.cs` was built that
+way.
+
+### 4. JSON lines over pipes, not `status.ini` polling
+
+PORTING.md called the file IPC "the best port asset". The process split is worth keeping. The
+*files* were the price of AutoHotkey, which cannot host audio and can only poll files:
+- UTF-16 INI files replaced atomically,
+- a retry loop because Windows refuses to replace a file during a read (#7),
+- a `.levels` file rewritten every 50 ms,
+- `stop.signal`,
+- a parent-PID check.
+
+Now each helper is a child process that writes one JSON object per line to stdout and reads
+`stop` on stdin. When the app dies, stdin closes, and that is the stop signal. Same isolation,
+no files, no polling, no race.
+
+### 5. faster-whisper, not WhisperX (no torch)
+
+The app never uses WhisperX's headline feature, speaker detection, because the channels already
+say who spoke. What WhisperX added beyond faster-whisper was word timing, and it cost:
+- **torch**, whose default Linux wheel pulls the CUDA libraries (several GB) on a box with no
+  NVIDIA GPU,
+- a word-timing model per language. For Norwegian, the default was a 3.7 GB model that took as
+  long as the transcript (#26).
+
+faster-whisper's `BatchedInferencePipeline` is the same speech model (CTranslate2 int8) and
+the same Silero VAD speech finder, without torch. The trade-off: subtitle times come from
+Whisper's own segments, not wav2vec2 alignment. They are slightly less tight, which is fine for
+a meeting transcript.
+
+The WAV is also read by our own code, as `Transcribe.py` did. faster-whisper's reader broke
+during this build, because PyAV 19 dropped an argument it passes.
+
+### 6. uv, not a hand-rolled python-build-standalone bootstrap
+
+PORTING.md picked python-build-standalone plus a per-OS bootstrap script. uv *is* that: it
+downloads python-build-standalone and installs locked wheels, in one static binary. The launcher
+fetches uv once (checked against its published SHA-256) into the app's data folder, then
+`uv sync` does the rest. It needs no admin rights and installs nothing system-wide. The
+source folder stays clean (the env lives in `~/.local/share/localrecorder/env`).
+
+### 7. The global shortcut: kglobalaccel over D-Bus, plus a CLI
+
+Wayland forbids apps from grabbing keys. `localrecorder toggle` talks to the running app over
+a local socket (no Qt import, so it answers fast). On KDE the app registers that command with
+kglobalaccel over D-Bus, exactly as System Settings stores a command shortcut. On other
+desktops it tells the user which command to bind. Agreed with PORTING.md on kglobalaccel. The
+difference is registering through D-Bus: kglobalaccel overwrites `kglobalshortcutsrc` while it
+runs, so writing that file does not work.
+
+### 8. Not ported (yet), on purpose
+
+- **Teams auto-start.** Teams on Linux is a browser tab, so there is no ConsentStore to read.
+  The natural Linux signal is "an app is recording from the microphone" (PipeWire
+  source-outputs). But on this box Handy dictation uses the C920 all day, so a naive version
+  would start recordings while you dictate. It needs an allow-list (browsers, teams-for-linux,
+  Zoom) and probably a "call audio is playing too" check. That is a real design, so it is not in
+  v0.1. **v0.1 is manual: the shortcut or the button.**
+- **Outlook meeting names.** COM is Windows-only. Rename covers it.
+- **The in-app help system** (Show me badges, live screenshots, What's new generator, update
+  check). For a three-screen app that Krug-style design makes self-evident, this machinery
+  costs more than it helps. v0.1 has a one-screen Help. If it turns out to be needed, it can be
+  added back.
+
+## Similar projects (researched 2026-12-02)
+
+| Project | Platforms | Capture | Speech | Take-away |
+| --- | --- | --- | --- | --- |
+| [TueJon/meetingrec](https://github.com/TueJon/meetingrec) | Linux/PipeWire | one GStreamer pipeline, mic + monitor as two tracks; `--app` links one app's streams to a private sink | faster-whisper per track, pyannote on remote track | Closest to this app. Same two-track idea, and the same echo-dropping rule. The per-app private sink is the best answer to "music from another app lands in Others". Worth borrowing later. |
+| [nearbycoder/waxseal](https://github.com/nearbycoder/waxseal) | Win/Mac/Linux, Rust | mic and output on separate channels | whisper.cpp, local llama summaries | Confirms the channel design; heavier (Rust + LLM). |
+| [alesloa/meetvox](https://github.com/alesloa/meetvox) | Win/Mac | mic L / system R, 30 s WAV chunks | whisper.cpp | Chunked files are another crash-safety approach; ours patches the header each second instead. |
+| [peteonrails/hushnote](https://github.com/peteonrails/hushnote) | Linux | shell scripts | faster-whisper + Ollama | Script-level; no UI. |
+| [Zackriya-Solutions/meetily](https://github.com/Zackriya-Solutions/meetily) (33k★) | Win/Mac, Linux from source | mixed | Whisper/Parakeet + LLM summaries | The big one. Mixes the sides and then guesses speakers, which is the weakness this app avoids. |
+| [ObscureAintSecure/TalkTrack](https://github.com/ObscureAintSecure/TalkTrack) | Windows | WASAPI loopback | faster-whisper + pyannote | Labels You/Remote by comparing energy between tracks. A two-channel file makes that unnecessary. |
+
+None of them is a drop-in replacement: either Linux-only, Mac-first, or built around cloud or
+LLM summaries. The ideas worth taking later are meetingrec's **per-app capture sink** and its
+**voiceprints for naming remote speakers**.

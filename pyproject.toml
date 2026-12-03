@@ -1,0 +1,34 @@
+[project]
+name = "localrecorder"
+version = "0.4.1"
+description = "Record your calls and get a transcript. Nothing leaves your PC."
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "PySide6-Essentials>=6.7",
+    "soundcard>=0.4.4",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+# Installed on the first transcript, not at first start: the app opens fast and records
+# without them.
+transcribe = [
+    "faster-whisper>=1.1",
+]
+
+[project.scripts]
+localrecorder = "localrecorder.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/localrecorder"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]

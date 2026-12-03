@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Starts Local Recorder from this folder. Nothing to install: the first start fetches uv (one
+# small program, checked against its published checksum), and uv fetches a private Python and
+# the app's libraries into the app's data folder. Later starts take a second.
+#
+#   ./localrecorder            start the app
+#   ./localrecorder toggle     start or stop recording (bind this to a key)
+set -euo pipefail
+
+APP="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+DATA="${LOCALRECORDER_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/localrecorder}"
+ENV="$DATA/env"
+LOG="$DATA/setup.log"
+UV_VERSION="0.13.12"
+mkdir -p "$DATA"
+export LOCALRECORDER_LAUNCHER="$APP/localrecorder"
+
+# The shortcut must answer fast: once set up, skip uv.
+if [[ "${1:-}" == "toggle" && -x "$ENV/bin/python" ]]; then
+  exec "$ENV/bin/python" -m localrecorder "$@"
+fi
+
+find_uv() {
+  if command -v uv >/dev/null 2>&1; then command -v uv; return; fi
+  if [[ -x "$DATA/uv/uv" ]]; then echo "$DATA/uv/uv"; return; fi
+  local arch
+  case "$(uname -m)" in
+    x86_64) arch=x86_64-unknown-linux-gnu ;;
+    aarch64) arch=aarch64-unknown-linux-gnu ;;
+    *) echo "This computer's processor ($(uname -m)) is not supported." >&2; exit 1 ;;
+  esac
+  local url="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$arch.tar.gz"
+  local tmp; tmp="$(mktemp -d)"
+  echo "Getting uv $UV_VERSION from $url" >>"$LOG"
+  curl -fsSL "$url" -o "$tmp/uv.tar.gz"
+  curl -fsSL "$url.sha256" -o "$tmp/uv.sha256"
+  (cd "$tmp" && echo "$(cut -d' ' -f1 uv.sha256)  uv.tar.gz" | sha256sum -c --quiet) >>"$LOG" 2>&1 \
+    || { echo "The uv download did not match its checksum." >&2; rm -rf "$tmp"; exit 1; }
+  mkdir -p "$DATA/uv"
+  tar -xzf "$tmp/uv.tar.gz" -C "$DATA/uv" --strip-components=1
+  rm -rf "$tmp"
+  echo "$DATA/uv/uv"
+}
+
+UV="$(find_uv)"
+export UV_PROJECT_ENVIRONMENT="$ENV"
+if [[ ! -x "$ENV/bin/python" ]]; then
+  echo "$(date '+%F %T') First start: getting Python and the app's libraries (a few minutes)" >>"$LOG"
+  command -v notify-send >/dev/null && notify-send -a "Local Recorder" "Local Recorder" "Getting ready. The first start takes a few minutes." || true
+fi
+"$UV" sync --project "$APP" --extra transcribe --python 3.12 --quiet >>"$LOG" 2>&1 \
+  || { echo "Setup failed; see $LOG" >&2; tail -5 "$LOG" >&2; exit 1; }
+exec "$ENV/bin/python" -m localrecorder "$@"

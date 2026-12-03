@@ -1,0 +1,61 @@
+"""localrecorder            start the app (or show the running one)
+localrecorder toggle     start or stop recording in the running app (for a global shortcut)
+localrecorder transcribe <recording.wav>   write its transcript, without the app"""
+import sys
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    cmd = argv[0] if argv else ""
+    from . import instance
+    if cmd in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if cmd == "toggle":
+        if instance.send("toggle"):
+            return 0
+        # Not running: start it; the shortcut then starts a recording.
+        return _run(start_recording=True)
+    if cmd == "transcribe":
+        return _transcribe_cli(argv[1:])
+    if cmd:
+        print(__doc__)
+        return 2
+    if instance.send("show"):
+        return 0
+    return _run()
+
+
+def _run(start_recording=False):
+    from . import app
+    return app.run(start_recording)
+
+
+def _transcribe_cli(args):
+    import json
+    import subprocess
+    from pathlib import Path
+    from . import transcript
+    if not args:
+        print("localrecorder transcribe <recording.wav>")
+        return 2
+    wav = Path(args[0]).resolve()
+    tsv = wav.with_suffix(".tsv.tmp")
+    p = subprocess.Popen([sys.executable, "-m", "localrecorder.transcribe", str(wav), str(tsv)], stdout=subprocess.PIPE, text=True)
+    done = False
+    for line in p.stdout:
+        msg = json.loads(line)
+        if msg.get("state") == "Done":
+            done = True
+        print("\r%-70s" % ("%s %s%% %s" % (msg.get("state"), msg.get("percent", ""), msg.get("download") or msg.get("detail", ""))), end="", flush=True)
+    p.wait()
+    print()
+    if done:
+        print(transcript.write(wav, tsv))
+        tsv.unlink(missing_ok=True)
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

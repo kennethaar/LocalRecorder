@@ -1,0 +1,140 @@
+"""What the screens say in each state. Pure functions, so tests can check the words the user sees
+without opening a window."""
+from dataclasses import dataclass
+
+LIMIT_MIN = 240        # a session stops after 4 hours unless the user keeps it going
+WARN_BEFORE_MIN = 30
+
+
+@dataclass
+class Lines:
+    status: str
+    hint: str = ""
+    primary: str = "Start recording"
+    second: str = ""
+
+
+def panel_lines(state: str, shortcut: str) -> Lines:
+    if state == "Ready":
+        return Lines("Ready to record", "Or press " + shortcut)
+    if state == "Starting":
+        return Lines("Starting...", "Stop: " + shortcut, "Stop")
+    if state == "Saving":
+        return Lines("Saving...", "Keep the app open until it is saved.", "Stop")
+    return Lines(state)
+
+
+def recording_lines(elapsed: str, shortcut: str, phase: str, stop_at: int = LIMIT_MIN, app: str = "",
+                    ends_in: int = 0) -> Lines:
+    """phase: "" normally; "Started" when it started for a call (Discard while the call is on);
+    "Ending" when that call ended and it stops by itself in ends_in seconds; "Ended" when a call
+    ended during a recording started by hand; "Limit" half an hour before the time limit;
+    "Next" when a full file goes on in a new part; "Again" when a part stopped early during a
+    call and a new one started."""
+    status = "Recording  " + elapsed
+    if phase == "Started":
+        return Lines(status, "Started for the call in %s" % app if app else "Started for the call", "Stop", "Discard")
+    if phase == "Ending":
+        return Lines(status, "The call ended. Stops in %d:%02d" % (ends_in // 60, ends_in % 60), "Stop now", "Keep going")
+    if phase == "Ended":
+        return Lines(status, "The call ended. Stop to save.", "Stop")
+    if phase == "Limit":
+        return Lines(status, "Stops at %s. Keep going?" % limit_clock(stop_at), "Stop", "Keep going")
+    if phase == "Next":
+        return Lines(status, "Goes on in a new part: a file holds 5 hours", "Stop")
+    if phase == "Again":
+        return Lines(status, "Started again: the last part stopped early", "Stop")
+    return Lines(status, "Stop: " + shortcut, "Stop")
+
+
+def limit_step(minutes: float, stop_at: int, warned: bool) -> str:
+    """"warn" half an hour before the limit, once; "stop" when it is reached."""
+    if minutes >= stop_at:
+        return "stop"
+    return "warn" if minutes >= stop_at - WARN_BEFORE_MIN and not warned else ""
+
+
+def limit_clock(stop_at: int) -> str:
+    return "%d:%02d" % (stop_at // 60, stop_at % 60)
+
+
+def elapsed_text(seconds: float) -> str:
+    s = int(seconds)
+    return "%02d:%02d:%02d" % (s // 3600, s // 60 % 60, s % 60)
+
+
+@dataclass
+class View:
+    heading: str
+    primary: str
+    again: bool = False
+
+
+def notice_view(kind: str, tx: str) -> View:
+    """The recording window. kind: Saved or Incomplete; tx: "", queued, busy, ready or failed."""
+    if tx == "queued":
+        return View("Waiting to transcribe", "Cancel")
+    if tx == "busy":
+        return View("Transcribing", "Cancel")
+    if tx == "ready":
+        return View("Transcript ready", "Open transcript", True)
+    if tx == "failed":
+        return View("Transcription failed", "Try again")
+    return View("Recording saved, but incomplete" if kind == "Incomplete" else "Recording saved", "Transcribe")
+
+
+def transcribe_line(step: int, percent: int, minutes: float, download: str = "") -> str:
+    """One line: how far it is and the time left. Steps 1 and 2 have no percent yet."""
+    if step <= 2:
+        return download or "Getting ready..."
+    line = "%d%% done" % percent
+    if 5 <= percent < 100:
+        left = round(minutes * (100 - percent) / percent)
+        line += ", less than a minute left" if left < 1 else ", about %d min left" % left
+    return line
+
+
+def tray_status(busy: bool, step: int, percent: int) -> str:
+    if not busy:
+        return ""
+    return "Transcribing: getting ready..." if step <= 2 else "Transcribing: %d%% done" % percent
+
+
+TELL_NOTICE = ("I'm recording this meeting on my PC for my own notes. Nothing is uploaded or shared "
+               "with external services as I only use local AI for transcription. Tell me if you'd "
+               "rather I didn't.")
+
+
+def short_time(seconds: float, duration: float) -> str:
+    """"00:07"; with hours when the recording is an hour or longer, so all times line up."""
+    s = int(seconds)
+    return "%d:%02d:%02d" % (s // 3600, s // 60 % 60, s % 60) if duration >= 3600 else "%02d:%02d" % (s // 60, s % 60)
+
+
+def play_time(position: float, duration: float) -> str:
+    """"00:07 / 00:26"."""
+    return "%s / %s" % (short_time(position, duration), short_time(duration, duration))
+
+
+def player_hint(recording: bool) -> str:
+    """Playing back during a call would put the clip into the new recording's Others side."""
+    if recording:
+        return "Playback waits until the recording stops, or it would be recorded too."
+    return "Click a line to hear it"
+
+
+def match_count(index: int, total: int, query: str) -> str:
+    """Beside the search box: "2 of 3", "No match", or nothing before anything is typed."""
+    if not query.strip():
+        return ""
+    if not total:
+        return "No match"
+    return "%d of %d" % (index + 1, total)
+
+
+def search_summary(query: str, lines: int, meetings: int) -> str:
+    if not query.strip():
+        return "Type a word or two from the meeting."
+    if not lines:
+        return "No transcript has all of these words."
+    return "%d line%s in %d meeting%s" % (lines, "" if lines == 1 else "s", meetings, "" if meetings == 1 else "s")

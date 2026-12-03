@@ -1,0 +1,41 @@
+# Changelog
+
+## 0.4.1 - 2026-12-03
+
+- Install: localrecorder.cmd starts the app on Windows the same way the Linux launcher does
+  (gets uv, then a private Python and the libraries, no admin rights). Not yet run on Windows.
+
+## 0.4.0 - 2026-12-02
+
+- Record a meeting: a call starting in Teams, Zoom, Chrome, Firefox or another call app is
+  recorded at once, in view on the panel with Discard. Discard moves it to the Trash. When the
+  call ends, the panel says so and stops a minute later unless you click Keep going.
+- Record a meeting: a recording that stops early while the call is still on starts again by
+  itself, so the rest of the call is not lost.
+- Settings: Automatic has Record when a call starts and Start with the computer. Both are on
+  from the first start; calls are only recorded while the app runs.
+
+## 0.3.0 - 2026-12-02
+
+- Search: Search in the tray menu finds words in every transcript, grouped by meeting, newest
+  first. Click a line to open that transcript there and hear it.
+- Transcript: a search box at the top (Ctrl+F) marks the words in this meeting. Enter goes to
+  the next match and moves the call there; Esc clears it.
+- Tray menu: Exit always closes the app. Before, it could stay open.
+
+## 0.2.0 - 2026-12-02
+
+- Transcript: Open transcript shows the transcript in its own window. Click any line to hear
+  the call from there; the line being played is lit and stays in view. Space plays and
+  pauses. Playback waits while a recording runs, so it is not recorded too.
+
+## 0.1.0 - 2026-12-02
+
+- Record a meeting: Local Recorder records your calls on Linux, the speakers on the left
+  channel and your microphone on the right, in the same file format as the Windows
+  MeetingRecorder.
+- Transcribe a recording: every recording is transcribed on this PC as soon as it is saved,
+  one at a time, with Cancel always visible. A stopped transcription goes on where it stopped.
+- Settings: pick the folder, Only me, the speakers and the microphone (each with a test bar),
+  and the language the meetings are mostly in.
+- Shortcut: Ctrl+Alt+R starts and stops a recording, set up with KDE Plasma on first start.

@@ -1,0 +1,92 @@
+"""Recording file names, the same scheme as the Windows app, so folders can be shared:
+
+    <folder>/yyyy-MM-dd HHmmss - <meeting or Recording> - <8 hex>.partial.wav
+
+while recording, then .wav, " - Incomplete.wav" or " - Recovered incomplete.wav".
+"""
+import datetime
+import re
+import secrets
+from pathlib import Path
+
+_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_NAME = re.compile(r"^(\d{4})-(\d\d)-(\d\d) (\d\d)(\d\d)(\d\d) - (.+) - ([0-9A-Fa-f]{8})$")
+_KIND = re.compile(r" - (Recovered incomplete|Incomplete)$", re.I)
+
+
+def clean_title(title: str) -> str:
+    title = _BAD.sub(" ", title or "")
+    title = " ".join(title.split()).strip(" .")[:60].strip(" .")
+    return title or "Recording"
+
+
+def new_recording(folder: Path, title: str = "", now: datetime.datetime | None = None) -> Path:
+    now = now or datetime.datetime.now()
+    rid = secrets.token_hex(4).upper()
+    return Path(folder) / ("%s - %s - %s.partial.wav" % (now.strftime("%Y-%m-%d %H%M%S"), clean_title(title), rid))
+
+
+def final_path(partial: Path, kind: str) -> Path:
+    """kind: Saved, Incomplete or Recovered."""
+    base = str(partial)
+    if base.endswith(".partial.wav"):
+        base = base[: -len(".partial.wav")]
+    elif base.endswith(".wav"):
+        base = base[:-4]
+    suffix = {"Saved": "", "Incomplete": " - Incomplete", "Recovered": " - Recovered incomplete"}[kind]
+    return Path(base + suffix + ".wav")
+
+
+def transcript_path(wav: Path, ext: str) -> Path:
+    return Path(wav).with_suffix("." + ext)
+
+
+def is_incomplete(wav: Path) -> bool:
+    return bool(re.search(r" incomplete\.wav$", str(wav), re.I))
+
+
+def recording_title(wav: Path) -> tuple[str, str]:
+    """(name, when) for the windows. Any other file name is shown as it is, with no time."""
+    base = _KIND.sub("", Path(wav).stem)
+    m = _NAME.match(base)
+    if not m:
+        return base, ""
+    try:
+        t = datetime.datetime(*(int(m.group(i)) for i in range(1, 7)))
+    except ValueError:
+        return base, ""
+    return m.group(7), t.strftime("%A %d %B %Y, %H:%M").replace(" 0", " ", 1)
+
+
+def rename_recording(wav: Path, title: str) -> Path | None:
+    """Gives a saved recording a new name. The time, the id and the incomplete note stay; the .txt
+    and .srt follow it. Never overwrites a file. Returns the new path (the same one when nothing
+    changed), or None when it cannot."""
+    wav = Path(wav)
+    m = re.match(r"^(\d{4}-\d\d-\d\d \d{6}) - .+ - ([0-9A-Fa-f]{8})((?: - (?:Recovered incomplete|Incomplete))?)$", wav.stem, re.I)
+    if not m:
+        return None
+    new = wav.with_name("%s - %s - %s%s.wav" % (m.group(1), clean_title(title), m.group(2), m.group(3)))
+    if new == wav:
+        return wav
+    if new.exists() or any(transcript_path(new, e).exists() for e in ("txt", "srt")):
+        return None
+    try:
+        wav.rename(new)
+    except OSError:
+        return None
+    for e in ("txt", "srt"):
+        if transcript_path(wav, e).exists():
+            try:
+                transcript_path(wav, e).rename(transcript_path(new, e))
+            except OSError:
+                pass
+    return new
+
+
+def recent_recordings(folder: Path, count: int = 10) -> list[Path]:
+    try:
+        files = [p for p in Path(folder).glob("*.wav") if not p.name.endswith(".partial.wav")]
+    except OSError:
+        return []
+    return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:count]

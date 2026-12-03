@@ -1,0 +1,63 @@
+# Local Recorder
+
+Python rewrite of the Windows MeetingRecorder (`kennethaar/MeetingRecorder`; a checkout with
+the port analysis is at `~/bin/LocalRecorderHermes`). One codebase for Linux and Windows.
+Read [DESIGN.md](DESIGN.md) before changing an architectural choice: it records why each one
+was made and what it replaced. Do not reopen a decision there without a new reason.
+
+## Source
+
+`src/localrecorder/`:
+
+- `app.py`: the controller, tray and the 200 ms tick. Drives two child processes.
+- `capture.py`: the capture helper (child process). Mic + speaker loopback via SoundCard →
+  one stereo `.partial.wav`. JSON lines on stdout, `stop` (or EOF) on stdin.
+- `transcribe.py`: the transcriber (child process). faster-whisper, resumable parts.
+- `transcript.py`: rows → `.txt`/`.srt`, echo removal. Pure.
+- `states.py`: every word the panel, window and tray show, per state. Pure.
+- `windows.py`: Panel, Notice (the recording window), SettingsDialog, Welcome.
+- `naming.py`, `wav.py`, `txqueue.py`, `settings.py`, `devices.py`, `instance.py`,
+  `shortcut.py`, `paths.py`, `log.py`.
+- `localrecorder`: the launcher (bash; fetches uv, `uv sync`, runs the app).
+  `localrecorder.cmd` is the same for Windows (curl, tar, certutil; CRLF endings).
+
+Contracts that must not drift:
+- WAV: 44-byte header, 48 kHz, 16-bit, stereo, left = Others, right = Me. Same as the Windows
+  app; `wav.recover()` depends on the layout.
+- File names: `naming.py`, same scheme as the Windows app.
+- Capture and transcriber messages: the JSON keys documented at the top of each module, read
+  in `app.py`.
+
+## Run and test
+
+    .venv/bin/python -m localrecorder                  # dev run
+    .venv/bin/python -m pytest -q                      # before every commit
+    LOCALRECORDER_LIVE=1 .venv/bin/python -m pytest -q # also the real sound devices
+
+Tests set `LOCALRECORDER_HOME` to a temp folder (conftest), never the user's data. Sound a
+test plays on the real speakers is only `tests/quiet_tone.py` (22 kHz, above human hearing);
+playback checks use a fake output. From a
+shell without the desktop session, Qt needs `DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR` and
+`DBUS_SESSION_BUS_ADDRESS` from plasmashell's environment. Use `QT_QPA_PLATFORM=offscreen`
+for UI checks that must not show windows.
+
+Test first for behaviour changes: write the test from the requirement, see it fail, then
+code. Test what the user sees (`states.py` strings, files on disk), not internals. One test
+per behaviour. Never weaken a test to pass.
+
+## Versioning
+
+SemVer in `src/localrecorder/__init__.py` `VERSION` and `pyproject.toml` (keep them equal).
+Every change bumps it and adds a `## X.Y.Z - YYYY-MM-DD` entry at the top of `CHANGELOG.md`,
+one `- Topic: plain sentence.` item per change.
+
+## Product rules (from the Windows app, still binding)
+
+- Krug: self-evident, short plain words, one obvious action per screen, cut words in half.
+- **Mockups first**: before new UI or changed user-facing text, show 3 ASCII options and let
+  Kenneth pick. The current screens follow the design he approved on 2026-12-01.
+- The panel never takes focus and cannot be closed while recording.
+- Recording is always visible; never start one silently.
+- Never delete or overwrite a recording. Transcripts may be rewritten.
+- Notifications only for errors that need the user, and completion.
+- Offer only what works: no setting that does nothing on this platform.
