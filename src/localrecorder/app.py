@@ -671,7 +671,8 @@ class App(QObject):
         # The window's recording may be renamed while it is open: each link asks for win.wav.
         win = TranscriptWindow(title, segs, player, lambda: self.state not in ("Recording", "Starting", "Saving"),
                                lambda: open_text(win.wav), lambda: self.transcribe_again(win.wav),
-                               lambda: self.rename(win.wav), lambda: show_in_folder(win.wav), marks.read(wav))
+                               lambda: self.rename(win.wav), lambda: show_in_folder(win.wav), marks.read(wav),
+                               lambda seconds: self.save_marks(win.wav, seconds))
         win.wav = wav
         self.players[wav] = win
         win.closed.connect(lambda: QTimer.singleShot(1000, self.shrink_next))
@@ -679,6 +680,14 @@ class App(QObject):
         if line >= 0:
             win.find_and_play(query, line)
         say("Transcript player opened: %s (%d lines)" % (wav, len(segs)))
+
+    def save_marks(self, wav, seconds):
+        """A mark was moved in the transcript: kept beside the recording."""
+        try:
+            marks.write(wav, seconds)
+            say("Marks moved: %s" % ", ".join("%.1f" % t for t in sorted(seconds)))
+        except OSError as e:
+            say("Could not save the marks: %s" % e)
 
     def transcribe_again(self, wav):
         if QMessageBox.question(None, "Transcribe again", "Make a new transcript? It replaces the one you have now.") == QMessageBox.StandardButton.Yes:

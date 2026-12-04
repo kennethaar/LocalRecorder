@@ -166,6 +166,17 @@ outside English. The language is found with turbo, so an English meeting loads o
 Norwegian one loads the second after a few seconds. The `Model` key stays in settings.ini,
 unused, so the file still matches the Windows app's.
 
+0.8.0: English now goes to NVIDIA Parakeet TDT 0.6B v2 (int8 ONNX, 660 MB, run by onnx-asr
+on the onnxruntime the app already has, so still no torch). Turbo still finds the language.
+Measured 2026-12-04 on the first 10 minutes of a real 105-minute call (Core Ultra 7 255U,
+7 threads): Others 128 s, Me 19 s. Whisper turbo took about 300 s and 34 s for the same
+share of that call.
+Parakeet takes no hint, so names in the hint no longer steer the spelling; it writes them as
+heard. Whisper's speech finder (Silero VAD) cuts each side into stretches of at most 30 s,
+and lines split where words pause, as before. Considered and left: Handy's Nemotron
+streaming GGUF (needs Handy's own engine; made for live dictation) and FUTO's Whisper
+fine-tunes (fast only for short clips; smaller, so less accurate on a meeting).
+
 ### 11. Search by meaning, beside the exact words (0.5.0)
 
 Typed words must match exactly, so "doctor" never found "the hospital". A word list would
@@ -218,6 +229,18 @@ the app reads the version in `pyproject.toml` on GitHub and says so once per ver
 only request the app makes by itself after the downloads, so Help and the README say it, and
 "Nothing leaves your PC" became "Your calls never leave your PC". Its memory is `update.json`,
 not settings.ini, which stays the same as the Windows app's.
+
+### 15. Marks on the timeline and beside the scrollbar, dragged to a line (0.8.0)
+
+0.7.0 showed each mark as a ★ Marked row and stepped through them with ▲ ▼: no overview,
+and the third mark took three clicks. Of seven mockups (2026-12-04), the maintainer picked "the
+mix": a ▼ over the timeline for listening, a tick beside the scrollbar for reading, neither a
+new row. People press after hearing the thing, so a mark shows at the start of the latest line
+still being said or ended at most 10 s before; the .marks file keeps the time pressed, so the
+rule can change. A drag moves a mark a second a pixel (the bar is otherwise ~10 s a pixel),
+snapping to line starts, with a lens of the call and the lines around it; ← → move a chosen
+mark a line. A moved mark is written back. Left out: the suggested todos of that mockup (no
+model suggests them yet) and the button back to the playing line (the line is followed already).
 
 ## Similar projects (researched 2026-12-02)
 

@@ -16,6 +16,8 @@ set "LOG=%DATA%\setup.log"
 set "UV_VERSION=0.13.12"
 if not exist "%DATA%" mkdir "%DATA%"
 set "UV_PROJECT_ENVIRONMENT=%ENV%"
+rem Copy, never hardlink: OneDrive's cloud-file filter refuses uv's hardlinks (os error 396).
+if not defined UV_LINK_MODE set "UV_LINK_MODE=copy"
 
 rem The shortcut must answer fast: once set up, skip uv.
 if /i "%~1"=="toggle" if exist "%ENV%\Scripts\pythonw.exe" (

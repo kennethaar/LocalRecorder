@@ -31,9 +31,13 @@ from . import log
 from .transcript import remove_echo
 
 SAMPLE_RATE = 16000
-FAST_MODEL = "large-v3-turbo"   # English: as good, several times faster
-FULL_MODEL = "large-v3"         # every other language: turbo makes more mistakes there
-BATCH_SIZES = (8, 4, 1)   # pieces of 30 s the speech model works on at once
+FAST_MODEL = "large-v3-turbo"   # finds the language
+FULL_MODEL = "large-v3"         # every language but English: turbo makes more mistakes there
+ENGLISH_MODEL = "parakeet-tdt-0.6b-v2"   # English: NVIDIA Parakeet, many times faster than Whisper
+PARAKEET_REPO = "istupakov/parakeet-tdt-0.6b-v2-onnx"
+PARAKEET_FILES = ["config.json", "vocab.txt", "nemo128.onnx", "encoder-model.int8.onnx", "decoder_joint-model.int8.onnx"]
+PARAKEET_STEP = 0.08            # Parakeet gives a time every 80 ms
+BATCH_SIZES = (8, 4, 1)   # pieces of up to 30 s the speech model works on at once
 
 
 def emit(**kw):
@@ -76,15 +80,23 @@ def folder_bytes(folder):
 
 def get_speech_model(model_name, stall=300):
     """Downloads the speech model the first time, showing how far it is. Returns its folder."""
-    from faster_whisper.utils import _MODELS, download_model
-    from huggingface_hub import HfApi, constants, try_to_load_from_cache
+    from huggingface_hub import HfApi, constants, snapshot_download, try_to_load_from_cache
 
-    repo = _MODELS.get(model_name, model_name)
-    cached = try_to_load_from_cache(repo, "model.bin")
-    if isinstance(cached, str):
+    if model_name == ENGLISH_MODEL:
+        repo, patterns = PARAKEET_REPO, PARAKEET_FILES
+        needed = patterns      # its files come down side by side: all of them, or download
+
+        def download_model(_):
+            return snapshot_download(repo, allow_patterns=patterns)
+    else:
+        from faster_whisper.utils import _MODELS, download_model
+        repo = _MODELS.get(model_name, model_name)
+        patterns = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
+        needed = ["model.bin"]
+    cached = [try_to_load_from_cache(repo, f) for f in needed]
+    if all(isinstance(c, str) for c in cached):
         say("Speech model %s is on this PC" % repo)
-        return os.path.dirname(cached)
-    patterns = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
+        return os.path.dirname(cached[0])
     try:
         info = HfApi().model_info(repo, files_metadata=True, timeout=30)
         total = sum(s.size or 0 for s in info.siblings if any(fnmatch.fnmatch(s.rfilename, p) for p in patterns))
@@ -256,10 +268,66 @@ def rows_of(segments, speaker):
     return rows
 
 
+class _Word:
+    __slots__ = ("start", "end", "word")
+
+    def __init__(self, start, end, word):
+        self.start, self.end, self.word = start, end, word
+
+
+class _Stretch:
+    __slots__ = ("start", "end", "text", "words")
+
+    def __init__(self, start, end, words):
+        self.start, self.end, self.words = start, end, words
+        self.text = "".join(w.word for w in words)
+
+
+def piece_rows(stretches, speaker):
+    """Rows from Parakeet: each stretch of speech is (start, end, pieces, piece times), the times
+    counted from the stretch's start. A piece starting with a space starts a word; the rest
+    (", " "lo") belong to the word before. A word ends 80 ms after its last piece, the stretch's
+    last word where the stretch ends. Then lines split where the words pause, as with Whisper."""
+    segments = []
+    for start, end, pieces, times in stretches:
+        words = []
+        for piece, t in zip(pieces, times):
+            at = start + t
+            if piece.startswith(" ") or not words:
+                words.append(_Word(at, at + PARAKEET_STEP, piece))
+            else:
+                words[-1].word += piece
+                words[-1].end = at + PARAKEET_STEP
+        if words:
+            words[-1].end = max(words[-1].end, end)
+            segments.append(_Stretch(start, end, words))
+    return rows_of(segments, speaker)
+
+
+def speech_stretches(channel):
+    """Where someone speaks, as (start, end) sample positions, each at most 30 s: the same
+    speech finder (Silero VAD) the Whisper pipeline uses."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    spans = get_speech_timestamps(channel, VadOptions(max_speech_duration_s=30, min_silence_duration_ms=500))
+    return [(s["start"], s["end"]) for s in spans]
+
+
+def parakeet_side(model, channel, speaker, batch, progress):
+    """One side written down by Parakeet, as rows. progress(fraction) after each batch."""
+    spans = speech_stretches(channel)
+    stretches = []
+    for i in range(0, len(spans), batch):
+        group = spans[i:i + batch]
+        for (a, b), r in zip(group, model.recognize([channel[a:b] for a, b in group])):
+            stretches.append((a / SAMPLE_RATE, b / SAMPLE_RATE, r.tokens or [], r.timestamps or []))
+        progress(min(1.0, (i + len(group)) / max(len(spans), 1)))
+    return piece_rows(stretches, speaker)
+
+
 def model_for(language):
     """The speech model for the language heard. Picked here, not asked: the language is known
     after the first seconds anyway."""
-    return FAST_MODEL if language == "en" else FULL_MODEL
+    return ENGLISH_MODEL if language == "en" else FULL_MODEL
 
 
 def thread_count(recording, cpus=None):
@@ -289,11 +357,19 @@ def lower_priority():
 
 # ------------------------------------------------------------------ main
 def load_model(name, threads):
-    from faster_whisper import WhisperModel
     path = get_speech_model(name)
     emit(state="Working", percent=0, step=1, detail="Loading the speech model")
     t = time.time()
-    model = WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=threads)
+    if name == ENGLISH_MODEL:
+        import onnx_asr
+        import onnxruntime
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = threads
+        model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v2", path, quantization="int8",
+                                    sess_options=options).with_timestamps()
+    else:
+        from faster_whisper import WhisperModel
+        model = WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=threads)
     say("Speech model %s loaded in %.1f s, %d threads" % (name, time.time() - t, threads))
     return model
 
@@ -329,6 +405,8 @@ def main(wav, out, hint="", model_name=None, work_dir=None, threads=None):
     if to_write:
         from faster_whisper import BatchedInferencePipeline
         threads = threads or thread_count(recording=True)
+        if model_name == ENGLISH_MODEL:
+            language = "en"      # Parakeet knows only English, and cannot tell the language
         # The language is found with the fast model; a resumed transcript knows it already.
         loaded = model_name or (model_for(language) if language else FAST_MODEL)
         model = load_model(loaded, threads)
@@ -344,7 +422,8 @@ def main(wav, out, hint="", model_name=None, work_dir=None, threads=None):
         if wanted != loaded:
             del model
             model = load_model(wanted, threads)
-        pipe = BatchedInferencePipeline(model)
+        parakeet = wanted == ENGLISH_MODEL
+        pipe = None if parakeet else BatchedInferencePipeline(model)
 
         share = 100 / len(to_write)
         for i, sp in enumerate(to_write):
@@ -352,27 +431,35 @@ def main(wav, out, hint="", model_name=None, work_dir=None, threads=None):
             step = 3 if sp == "Others" else 4
             label = dict(speakers)[sp]
             emit(state="Working", percent=round(base), step=2 if i == 0 else step, detail="Finding where people speak" if i == 0 else label)
-            segments = None
+
+            def progress(fraction, base=base, step=step, label=label):
+                emit(state="Working", percent=round(base + share * fraction), step=step, detail=label)
+
+            rows = None
             for k, size in enumerate(BATCH_SIZES):
                 try:
                     t = time.time()
-                    # With timestamps, a 30 s piece comes back as sentences with their own
-                    # times; without, as one line, and the turns of a call run together.
-                    gen, info = pipe.transcribe(audio[sp], language=language, batch_size=size,
-                                                initial_prompt=hint.strip() or None, without_timestamps=False,
-                                                word_timestamps=True)
-                    segments = []
-                    for s in gen:
-                        segments.append(s)
-                        pct = base + share * min(1.0, s.end / max(info.duration, 1))
-                        emit(state="Working", percent=round(pct), step=step, detail=label)
-                    say("%s written down in %.0f s (%d lines, batch %d)" % (sp, time.time() - t, len(segments), size))
+                    if parakeet:
+                        # Parakeet takes no hint: names are written as heard.
+                        rows = parakeet_side(model, audio[sp], sp, size, progress)
+                    else:
+                        # With timestamps, a 30 s piece comes back as sentences with their own
+                        # times; without, as one line, and the turns of a call run together.
+                        gen, info = pipe.transcribe(audio[sp], language=language, batch_size=size,
+                                                    initial_prompt=hint.strip() or None, without_timestamps=False,
+                                                    word_timestamps=True)
+                        segments = []
+                        for s in gen:
+                            segments.append(s)
+                            progress(min(1.0, s.end / max(info.duration, 1)))
+                        rows = rows_of(segments, sp)
+                    say("%s written down in %.0f s (%d lines, batch %d)" % (sp, time.time() - t, len(rows), size))
                     break
                 except Exception as e:
                     if not out_of_memory(e) or k == len(BATCH_SIZES) - 1:
                         raise
                     say("Out of memory with %d pieces at once (%r); trying again with %d" % (size, e, BATCH_SIZES[k + 1]))
-            write_part(parts[sp], language, rows_of(segments, sp))
+            write_part(parts[sp], language, rows)
             saved[sp] = read_part(parts[sp])
 
     rows = saved["Others"][1] + saved["Me"][1]

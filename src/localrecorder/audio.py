@@ -62,12 +62,17 @@ class AvSource:
         seconds = float(self._s.duration * self._s.time_base) if self._s.duration else self._c.duration / 1e6
         self.frames = int(round(seconds * self.rate))
         self._buf, self._at, self._it = np.zeros((0, 2), np.float32), None, None
+        self._new, self._new_len = [], 0   # frames decoded since the last read, joined once
 
     def _seek(self, pos):
         ts = int(pos / self.rate / self._s.time_base)
         self._c.seek(max(0, ts), stream=self._s, backward=True)
         self._it = self._c.decode(self._s)
         self._buf, self._at = np.zeros((0, 2), np.float32), None
+        self._new, self._new_len = [], 0
+
+    def _have(self):
+        return len(self._buf) + self._new_len
 
     def _more(self):
         try:
@@ -82,14 +87,21 @@ class AvSource:
             a = np.repeat(a, 2, axis=1)
         if self._at is None:
             self._at = int(round(float(frame.pts * frame.time_base) * self.rate)) if frame.pts is not None else 0
-        self._buf = np.concatenate([self._buf, a[:, :2]])
+        # Kept apart and joined once per read: joining every 1024-sample frame onto the buffer
+        # copied it thousands of times a minute, and a long call took longer to read than to
+        # write down.
+        self._new.append(a[:, :2])
+        self._new_len += len(a)
         return True
 
     def read(self, pos, count):
-        if self._at is None or pos < self._at or pos > self._at + len(self._buf) + self.rate:
+        if self._at is None or pos < self._at or pos > self._at + self._have() + self.rate:
             self._seek(pos)
-        while (self._at is None or self._at + len(self._buf) < pos + count) and self._more():
+        while (self._at is None or self._at + self._have() < pos + count) and self._more():
             pass
+        if self._new:
+            self._buf = np.concatenate([self._buf, *self._new])
+            self._new, self._new_len = [], 0
         if self._at is None:
             return np.zeros((0, 2), np.float32)
         if pos < self._at:   # the stream starts a little late: silence before it

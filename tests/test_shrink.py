@@ -60,6 +60,17 @@ def test_the_transcriber_reads_an_m4a(tmp_path):
     assert np.abs(left).max() > 0.2 and np.abs(right).max() < 0.02
 
 
+def test_transcribing_an_m4a_again_reads_it_as_fast_as_a_wav(tmp_path):
+    """A 105-minute call took longer to read than to write down. Ten minutes read in seconds."""
+    import time
+    from localrecorder.transcribe import read_channels
+    m4a = audio.shrink(make_call(tmp_path / "a.wav", 600))
+    t = time.time()
+    left, _ = read_channels(m4a)
+    assert abs(len(left) / 16000 - 600) < 0.5
+    assert time.time() - t < 15
+
+
 def test_an_m4a_is_listed_renamed_and_searched_like_a_wav(tmp_path):
     m4a = audio.shrink(make_call(tmp_path / "2026-12-03 182600 - Recording - 3EB1B383.wav", 1))
     tsv = tmp_path / "t.tsv"

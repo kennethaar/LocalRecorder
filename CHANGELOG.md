@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0 - 2026-12-04
+
+- Marks: each mark is a ▼ over the timeline and a tick beside the transcript's scrollbar;
+  hover shows its time and first words, click plays from it. The ★ Marks ▲ ▼ row is gone.
+- Marks: a mark shows at the start of the line being said when it was pressed. Drag its ▼ to
+  move it, a second a pixel, from line to line, or click it and press ← →. Moved marks are kept.
+- English: written down by NVIDIA Parakeet, more than twice as fast as Whisper; other
+  languages stay on Whisper, which still finds the language.
+- Transcribe again: an M4A recording is read as fast as a WAV; a long call no longer takes
+  longer to read than to write down.
+- Windows launcher: first start no longer fails with "incompatible hardlinks" when the app sits
+  in a OneDrive folder; uv now copies files instead of hardlinking them.
+
 ## 0.7.0 - 2026-12-03
 
 - License: GPL-3.0-or-later.

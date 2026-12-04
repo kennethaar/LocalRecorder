@@ -1,6 +1,6 @@
 [project]
 name = "localrecorder"
-version = "0.7.0"
+version = "0.8.0"
 description = "Record your calls and get a transcript. Your calls never leave your PC."
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -22,6 +22,7 @@ transcribe = [
     "onnxruntime>=1.17",
     "tokenizers>=0.15",
     "huggingface_hub>=0.20",
+    "onnx-asr>=0.7",
 ]
 
 [project.scripts]

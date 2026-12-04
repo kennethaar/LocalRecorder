@@ -115,6 +115,17 @@ def tell_line(copied: bool, marks: int) -> str:
     return "%s &nbsp;·&nbsp; <a href='mark'>Mark this</a>%s" % (tell, " (%d)" % marks if marks else "")
 
 
+def mark_tip(at: str, speaker: str, text: str, pressed: str) -> str:
+    """Over a mark's ▼: its time and the first words of its line. pressed: when it was
+    pressed, if the mark moved back from there to where the line starts; else ""."""
+    words = text.split()
+    line = " ".join(words[:10]) + ("…" if len(words) > 10 else "")
+    tip = "★ %s &nbsp;<b>%s:</b> %s" % (at, speaker, line)
+    if pressed:
+        tip += "<br>Pressed at %s; moved back to where this line starts. Drag to change." % pressed
+    return tip
+
+
 TELL_NOTICE = ("I'm recording this meeting on my PC for my own notes. Nothing is uploaded or shared "
                "with external services as I only use local AI for transcription. Tell me if you'd "
                "rather I didn't.")

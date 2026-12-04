@@ -6,7 +6,7 @@ recording window never take focus: the user is typing in a call."""
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-                               QProgressBar, QPushButton, QVBoxLayout, QWidget)
+                               QProgressBar, QPushButton, QSlider, QVBoxLayout, QWidget)
 
 from . import APP_NAME, devices
 
@@ -521,6 +521,314 @@ class _Line(QLabel):
 MARK = ("<span style='background:#ffe066; color:#000;'>", "</span>")   # AA contrast on any theme
 
 
+MARK_FILL, MARK_EDGE = "#ffcc33", "#8a6500"   # a mark's yellow, and its edge on a light theme
+PER_PX = 1.0   # s: while a mark is dragged, one pixel is one second
+
+
+class _Mark:
+    """pressed: the time in the .marks file. at: where it shows, the start of its line."""
+    __slots__ = ("pressed", "at")
+
+    def __init__(self, pressed, at):
+        self.pressed, self.at = pressed, at
+
+
+class _Timeline(QSlider):
+    """The playing bar, with a thin yellow line where each mark is."""
+
+    def __init__(self, win):
+        super().__init__(Qt.Orientation.Horizontal)
+        self.win = win
+
+    def x_of(self, seconds):
+        """Where seconds is on the bar, in its own pixels: the middle of the handle there."""
+        from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        cc, st = QStyle.ComplexControl.CC_Slider, self.style()
+        groove = st.subControlRect(cc, opt, QStyle.SubControl.SC_SliderGroove, self)
+        handle = st.subControlRect(cc, opt, QStyle.SubControl.SC_SliderHandle, self)
+        value = max(self.minimum(), min(self.maximum(), round(seconds * 10)))
+        span = max(1, groove.width() - handle.width())
+        return groove.x() + handle.width() / 2 + QStyle.sliderPositionFromValue(self.minimum(), self.maximum(), value, span)
+
+    def paintEvent(self, e):
+        from PySide6.QtGui import QColor, QPainter
+        super().paintEvent(e)
+        if not self.win.marks:
+            return
+        p = QPainter(self)
+        mid = self.height() // 2
+        for m in self.win.marks:
+            p.fillRect(round(self.x_of(m.at)) - 1, mid - 6, 2, 12, QColor(MARK_FILL))
+        p.end()
+
+
+class _MarkBar(QWidget):
+    """A \u25bc over the timeline for each mark. Hover: its time and first words. Click: plays
+    from it and chooses it, so \u2190 \u2192 move it a line. Drag: moves it, a second a pixel, from
+    line start to line start, with the lens showing where it lands."""
+    HIT = 9   # px either side of a \u25bc
+
+    def __init__(self, win):
+        super().__init__()
+        self.win, self.sel, self.drag = win, -1, None
+        self.setFixedHeight(20)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+
+    def x_of(self, seconds):
+        from PySide6.QtCore import QPointF
+        tl = self.win.slider
+        return self.mapFromGlobal(tl.mapToGlobal(QPointF(tl.x_of(seconds), 0))).x()
+
+    def shown_at(self, k):
+        return self.drag["t"] if self.drag and self.drag["k"] == k else self.win.marks[k].at
+
+    def hit(self, x):
+        near = [(abs(self.x_of(self.shown_at(k)) - x), k) for k in range(len(self.win.marks))]
+        near = [n for n in near if n[0] <= self.HIT]
+        return min(near)[1] if near else -1
+
+    def tip(self, k):
+        w, st = self.win, self.win._states
+        m = w.marks[k]
+        i = w.line_from(m.at)
+        seg = w.segs[i] if i >= 0 else None
+        d = w.player.duration
+        return st.mark_tip(st.short_time(m.at, d), seg.speaker if seg else "", seg.text if seg else "",
+                           st.short_time(m.pressed, d) if m.pressed != m.at else "")
+
+    def paintEvent(self, e):
+        from PySide6.QtCore import QPointF, QRectF
+        from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for k in range(len(self.win.marks)):
+            x = self.x_of(self.shown_at(k))
+            if k == self.sel or (self.drag and self.drag["k"] == k):
+                back = QColor(MARK_FILL)
+                back.setAlpha(90)
+                p.setPen(QPen(QColor(MARK_FILL), 1))
+                p.setBrush(back)
+                p.drawRoundedRect(QRectF(x - 9, 0.5, 18, 19), 4, 4)
+            p.setPen(QPen(QColor(MARK_EDGE), 1))
+            p.setBrush(QColor(MARK_FILL))
+            p.drawPolygon(QPolygonF([QPointF(x - 6, 5), QPointF(x + 6, 5), QPointF(x, 16)]))
+        p.end()
+
+    def mousePressEvent(self, e):
+        from PySide6.QtWidgets import QToolTip
+        k = self.hit(e.position().x()) if e.button() == Qt.MouseButton.LeftButton else -1
+        if k < 0:
+            return super().mousePressEvent(e)
+        QToolTip.hideText()
+        t = self.win.marks[k].at
+        self.drag = {"k": k, "x0": e.position().x(), "t0": t, "t": t, "moved": False}
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+
+    def mouseMoveEvent(self, e):
+        from PySide6.QtWidgets import QToolTip
+        d, x = self.drag, e.position().x()
+        if d is None:
+            k = self.hit(x)
+            self.setCursor(Qt.CursorShape.OpenHandCursor if k >= 0 else Qt.CursorShape.ArrowCursor)
+            if k >= 0:
+                QToolTip.showText(e.globalPosition().toPoint(), self.tip(k), self)
+            else:
+                QToolTip.hideText()
+            return
+        dx = x - d["x0"]
+        if not d["moved"] and abs(dx) < 3:
+            return
+        d["moved"] = True
+        t = self.win._marks.snap(d["t0"] + dx * PER_PX, self.win.segs)
+        if t != d["t"] or not self.win.lens.isVisible():
+            d["t"] = t
+            self.win.lens.show_drag(self.win.marks[d["k"]].pressed, d["t0"], t)
+            self.win.show_target(t)
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        d, self.drag = self.drag, None
+        if d is None:
+            return super().mouseReleaseEvent(e)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.win.lens.hide()
+        if d["moved"]:
+            self.win.move_mark(d["k"], d["t"])
+        else:
+            self.win.play_mark(d["k"])
+
+    def keyPressEvent(self, e):
+        key = e.key()
+        if self.sel >= 0 and key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            step = -1 if key == Qt.Key.Key_Left else 1
+            self.win.move_mark(self.sel, self.win._marks.step(self.win.marks[self.sel].at, self.win.segs, step))
+        elif self.sel >= 0 and key == Qt.Key.Key_Escape:
+            self.sel = -1
+            self.update()
+            self.win.rail.update()
+        else:
+            super().keyPressEvent(e)
+
+
+class _Rail(QWidget):
+    """Beside the transcript's scrollbar: a yellow tick where each mark is in the text, as
+    editors show search hits, and a shade for the part in view. Click a tick: plays from that
+    mark. Anywhere else: the transcript goes there."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.setFixedWidth(12)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def y_of(self, k):
+        body = self.win.scroll.widget()
+        row = self.win.mark_rows[k]
+        return (row.y() + row.height() / 2) / max(1, body.height()) * self.height()
+
+    def hit(self, y):
+        near = [(abs(self.y_of(k) - y), k) for k in self.win.mark_rows]
+        near = [n for n in near if n[0] <= 5]
+        return min(near)[1] if near else -1
+
+    def paintEvent(self, e):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QPainter
+        body = self.win.scroll.widget()
+        if body is None:
+            return
+        p = QPainter(self)
+        h, total = self.height(), max(1, body.height())
+        view = self.win.scroll.viewport().height()
+        shade = self.palette().mid().color()
+        shade.setAlpha(70)
+        top = self.win.scroll.verticalScrollBar().value()
+        p.fillRect(QRectF(0, top / total * h, self.width(), min(h, view / total * h)), shade)
+        for k in self.win.mark_rows:
+            y, big = self.y_of(k), k == self.win.markbar.sel
+            p.fillRect(QRectF(1, y - (3 if big else 2), self.width() - 2, 6 if big else 4), QColor(MARK_FILL))
+        p.end()
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            return super().mousePressEvent(e)
+        k = self.hit(e.position().y())
+        if k >= 0:
+            self.win.play_mark(k)
+            return
+        bar = self.win.scroll.verticalScrollBar()
+        f = e.position().y() / max(1, self.height())
+        bar.setValue(round(f * self.win.scroll.widget().height() - self.win.scroll.viewport().height() / 2))
+
+    def mouseMoveEvent(self, e):
+        from PySide6.QtWidgets import QToolTip
+        k = self.hit(e.position().y())
+        if k >= 0:
+            QToolTip.showText(e.globalPosition().toPoint(), self.win.markbar.tip(k), self)
+        else:
+            QToolTip.hideText()
+
+
+class _Lens(QWidget):
+    """While a mark is dragged, over the bottom of the transcript: the call around it, a second
+    a pixel (Others above, Me below, the \u25bc where it will land, a dashed line where it was
+    pressed), and the lines around the one it lands on."""
+    STRIP, ROW, ABOVE, BELOW = 62, 20, 6, 3
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.pressed = self.t0 = self.t = 0.0
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def show_drag(self, pressed, t0, t):
+        self.pressed, self.t0, self.t = pressed, t0, t
+        area = self.win.scroll.geometry()
+        h = min(area.height() - 12, 20 + self.STRIP + self.ROW * (self.ABOVE + 1 + self.BELOW))
+        self.setGeometry(area.x() + 8, area.bottom() - h - 6, area.width() - 16, h)
+        self.raise_()
+        self.show()
+        self.update()
+
+    def paintEvent(self, e):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
+        w = self.win
+        st, d = w._states, w.player.duration
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pal = self.palette()
+        p.setPen(QPen(QColor(MARK_FILL), 1))
+        p.setBrush(pal.window())
+        p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 8, 8)
+
+        strip = QRectF(10, 10, self.width() - 20, self.STRIP)
+        p.fillRect(strip, pal.base())
+        start = self.t0 - strip.width() / 2 * PER_PX
+        x = lambda t: strip.x() + (t - start) / PER_PX
+        p.save()
+        p.setClipRect(strip)
+        small = p.font()
+        small.setPointSizeF(max(6.0, small.pointSizeF() - 2))
+        p.setFont(small)
+        lanes = {"Others": (strip.y() + 6, "#3b82f6"), "Me": (strip.y() + 26, "#a78bfa")}
+        on = w.line_from(self.t)
+        for i, s in enumerate(w.segs):
+            if s.end < start or s.start > start + strip.width() * PER_PX or s.speaker not in lanes:
+                continue
+            top, colour = lanes[s.speaker]
+            c = QColor(MARK_FILL if i == on else colour)
+            p.setPen(QPen(c, 1))
+            c.setAlpha(110)
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(x(s.start), top, max(3.0, (s.end - s.start) / PER_PX), 14), 3, 3)
+        p.setPen(pal.placeholderText().color())
+        for name, (top, _) in lanes.items():
+            p.drawText(QRectF(strip.x() + 4, top, 60, 14), Qt.AlignmentFlag.AlignVCenter, name)
+        t = int(start // 10 + 1) * 10
+        while t < start + strip.width() * PER_PX:
+            big = t % 60 == 0
+            p.drawLine(round(x(t)), round(strip.bottom()) - (9 if big else 5), round(x(t)), round(strip.bottom()))
+            if big:
+                p.drawText(QRectF(x(t) - 30, strip.bottom() - 22, 60, 12), Qt.AlignmentFlag.AlignCenter, st.short_time(t, d))
+            t += 10
+        p.setPen(QPen(QColor(MARK_FILL), 1, Qt.PenStyle.DashLine))
+        p.drawLine(round(x(self.pressed)), round(strip.y()), round(x(self.pressed)), round(strip.bottom()))
+        p.fillRect(QRectF(x(self.t) - 1, strip.y(), 2, strip.height()), QColor(MARK_FILL))
+        p.restore()
+
+        # The lines around the one it lands on: that one in a band, always in the same place.
+        top = strip.bottom() + 8
+        fm = QFontMetrics(p.font())
+        width = self.width() - 20
+        for r in range(-self.ABOVE, self.BELOW + 1):
+            i = on + r
+            y = top + (r + self.ABOVE) * self.ROW
+            if y + self.ROW > self.height() - 4:
+                break
+            if not 0 <= i < len(w.segs):
+                continue
+            s = w.segs[i]
+            band = QRectF(10, y, width, self.ROW)
+            f = p.font()
+            f.setBold(r == 0)
+            p.setFont(f)
+            if r == 0:
+                back = QColor(MARK_FILL)
+                back.setAlpha(70)
+                p.fillRect(band, back)
+                p.fillRect(QRectF(10, y, 3, self.ROW), QColor(MARK_FILL))
+            p.setPen(pal.text().color() if r == 0 else pal.placeholderText().color())
+            line = "%s%s  %s  %s" % ("\u2605 " if r == 0 else "   ", st.short_time(s.start, d), s.speaker, s.text)
+            p.drawText(band.adjusted(8, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, fm.elidedText(line, Qt.TextElideMode.ElideRight, width - 12))
+        p.end()
+
+
 def _search_box(placeholder):
     box = QLineEdit()
     box.setPlaceholderText(placeholder)
@@ -535,14 +843,18 @@ class TranscriptWindow(QWidget):
     opens by itself when the transcript is done, so there is no window in between."""
     closed = Signal()
 
-    def __init__(self, title, segs, player, can_play, open_text, transcribe_again, rename, show_folder, marks=()):
+    def __init__(self, title, segs, player, can_play, open_text, transcribe_again, rename, show_folder, marks=(),
+                 save_marks=lambda seconds: None):
+        """marks: the times pressed, from the .marks file. save_marks(seconds): writes them
+        back after the user moved one."""
         from PySide6.QtGui import QKeySequence, QShortcut
-        from PySide6.QtWidgets import QScrollArea, QSlider, QToolButton
-        from . import states, transcript
+        from PySide6.QtWidgets import QScrollArea, QToolButton
+        from . import marks as marks_mod, states, transcript
         super().__init__()
-        self._states, self._tx = states, transcript
+        self._states, self._tx, self._marks = states, transcript, marks_mod
         self.segs, self.player, self.can_play = segs, player, can_play
-        self.marks, self.mark_at = sorted(marks), -1
+        self.marks = [_Mark(t, marks_mod.place(t, segs)) for t in sorted(marks)]
+        self.save_marks = save_marks
         self.resize(560, 660)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 12)
@@ -580,56 +892,21 @@ class TranscriptWindow(QWidget):
         self.search_timer = QTimer(self, singleShot=True, interval=150, timeout=self.search)
         QShortcut(QKeySequence.StandardKey.Find, self, activated=lambda: (self.box.setFocus(), self.box.selectAll()))
 
-        body = QWidget()
-        col = QVBoxLayout(body)
-        col.setContentsMargins(0, 4, 0, 4)
-        col.setSpacing(2)
-        self.lines = []
-        speaker = None
-        waiting = list(self.marks)   # each mark goes before the first line that starts after it
-        for i, s in enumerate(segs):
-            while waiting and waiting[0] <= s.start:
-                col.addWidget(self._mark_row(waiting.pop(0)))
-                speaker = None   # the speaker is named again under the mark
-            if s.speaker != speaker:
-                speaker = s.speaker
-                head = QHBoxLayout()
-                head.addWidget(_label(states.short_time(s.start, player.duration), quiet=True, wrap=False))
-                head.addSpacing(8)
-                head.addWidget(_label(s.speaker or "", bold=True, wrap=False))
-                head.addStretch(1)
-                col.addSpacing(10)
-                col.addLayout(head)
-            line = _Line(i, _esc(s.text))
-            line.chosen.connect(self.play_line)
-            col.addWidget(line)
-            self.lines.append(line)
-        for t in waiting:
-            col.addWidget(self._mark_row(t))
-        if not segs:
-            col.addWidget(_label("No speech was found in this recording.", quiet=True))
-        col.addStretch(1)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.scroll.setWidget(body)
         self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        lay.addWidget(self.scroll, 1)
+        self.rail = _Rail(self)
+        text = QHBoxLayout()
+        text.setSpacing(2)
+        text.addWidget(self.scroll, 1)
+        text.addWidget(self.rail)
+        lay.addLayout(text, 1)
+        self.lens = _Lens(self)
+        self.lines, self.mark_rows = [], {}
+        self._fill()
+        self.scroll.verticalScrollBar().valueChanged.connect(self.rail.update)
+        self.scroll.verticalScrollBar().rangeChanged.connect(self.rail.update)
 
-        if self.marks:
-            jump = QHBoxLayout()
-            self.mark_count = _label(quiet=True, wrap=False)
-            jump.addWidget(_label("★ Marks", quiet=True, wrap=False))
-            for text, tip, d in (("▲", "Previous mark", -1), ("▼", "Next mark", 1)):
-                b = QToolButton()
-                b.setText(text)
-                b.setToolTip(tip)
-                b.setAutoRaise(True)
-                b.clicked.connect(lambda _=False, d=d: self.next_mark(d))
-                jump.addWidget(b)
-            jump.addWidget(self.mark_count)
-            jump.addStretch(1)
-            lay.addLayout(jump)
-            self._show_mark_count()
         self.hint = _label(quiet=True)
         lay.addWidget(self.hint)
         bar = QHBoxLayout()
@@ -637,14 +914,21 @@ class TranscriptWindow(QWidget):
         self.play_button.setAutoRaise(True)
         self.play_button.setFixedWidth(36)
         self.play_button.clicked.connect(self.play_pause)
-        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider = _Timeline(self)
         self.slider.setRange(0, max(1, int(player.duration * 10)))
         self.slider.sliderReleased.connect(lambda: self.player.seek(self.slider.value() / 10))
+        self.markbar = _MarkBar(self)
+        timeline = QVBoxLayout()
+        timeline.setSpacing(0)
+        timeline.addWidget(self.markbar)
+        timeline.addWidget(self.slider)
         self.time = _label(wrap=False)
-        bar.addWidget(self.play_button)
-        bar.addWidget(self.slider, 1)
-        bar.addWidget(self.time)
+        bar.addWidget(self.play_button, 0, Qt.AlignmentFlag.AlignBottom)
+        bar.addLayout(timeline, 1)
+        bar.addWidget(self.time, 0, Qt.AlignmentFlag.AlignBottom)
         lay.addLayout(bar)
+        self.markbar.setVisible(bool(self.marks))
+        self.rail.setVisible(bool(self.marks))
         row = QHBoxLayout()
         text_link = _link(lambda href: {"show": show_folder, "txt": open_text, "again": transcribe_again}[href]())
         text_link.setText("<a href='show'>Show in folder</a>&nbsp; %s &nbsp;<a href='txt'>Show text file</a>&nbsp; %s "
@@ -664,27 +948,87 @@ class TranscriptWindow(QWidget):
         self.search()
         self.follow()
 
-    def _mark_row(self, seconds):
-        row = _Line(-1, "★ Marked")
+    def _fill(self):
+        """The transcript's turns and lines, with a \u2605 Marked row before the line each mark
+        is at. Built again when a mark moves; the scroll position stays."""
+        body = QWidget()
+        col = QVBoxLayout(body)
+        col.setContentsMargins(0, 4, 0, 4)
+        col.setSpacing(2)
+        self.lines, self.mark_rows = [], {}
+        speaker = None
+        waiting = sorted(range(len(self.marks)), key=lambda k: self.marks[k].at)
+        for i, s in enumerate(self.segs):
+            while waiting and self.marks[waiting[0]].at <= s.start:
+                col.addWidget(self._mark_row(waiting.pop(0)))
+                speaker = None   # the speaker is named again under the mark
+            if s.speaker != speaker:
+                speaker = s.speaker
+                head = QHBoxLayout()
+                head.addWidget(_label(self._states.short_time(s.start, self.player.duration), quiet=True, wrap=False))
+                head.addSpacing(8)
+                head.addWidget(_label(s.speaker or "", bold=True, wrap=False))
+                head.addStretch(1)
+                col.addSpacing(10)
+                col.addLayout(head)
+            line = _Line(i, _esc(s.text))
+            line.chosen.connect(self.play_line)
+            col.addWidget(line)
+            self.lines.append(line)
+        for k in waiting:
+            col.addWidget(self._mark_row(k))
+        if not self.segs:
+            col.addWidget(_label("No speech was found in this recording.", quiet=True))
+        col.addStretch(1)
+        keep = self.scroll.verticalScrollBar().value()
+        self.scroll.setWidget(body)
+        body.adjustSize()
+        self.scroll.verticalScrollBar().setValue(keep)
+        self.current = -1
+
+    def _mark_row(self, k):
+        row = _Line(-1, "\u2605 Marked")
         row.setStyleSheet("color: palette(highlight); font-weight: 600;")
-        row.chosen.connect(lambda _i, t=seconds: self.play_mark(t))
+        row.chosen.connect(lambda _i, k=k: self.play_mark(k))
+        self.mark_rows[k] = row
         return row
 
-    def _show_mark_count(self):
-        n = len(self.marks)
-        self.mark_count.setText("%d/%d" % (self.mark_at + 1, n) if self.mark_at >= 0 else "%d" % n)
+    def line_from(self, seconds):
+        """The first line that starts at or after seconds; the last line if none does."""
+        return next((i for i, s in enumerate(self.segs) if s.start >= seconds), len(self.segs) - 1)
 
-    def play_mark(self, seconds):
+    def play_mark(self, k):
+        """Chooses mark k (\u2190 \u2192 then move it), shows its row and plays from it."""
+        self.markbar.sel = k
+        self.markbar.update()
+        self.rail.update()
+        self.scroll.ensureWidgetVisible(self.mark_rows[k], 0, 120)
         if self.can_play():
-            self.player.play(seconds)
+            self.player.play(self.marks[k].at)
+        self.follow()
 
-    def next_mark(self, step=1):
-        """Plays from the next (or previous) mark."""
-        if not self.marks:
-            return
-        self.mark_at = (self.mark_at + step) % len(self.marks) if self.mark_at >= 0 else (0 if step > 0 else len(self.marks) - 1)
-        self._show_mark_count()
-        self.play_mark(self.marks[self.mark_at])
+    def move_mark(self, k, seconds):
+        """The user put mark k at seconds (a line start): kept there, in the file too."""
+        m = self.marks[k]
+        m.at = m.pressed = seconds
+        self.save_marks([x.pressed for x in self.marks])
+        self._fill()
+        self.search_marks()
+        self.markbar.sel = k
+        for w in (self.markbar, self.slider, self.rail):
+            w.update()
+        self.scroll.widget().layout().activate()
+        self.scroll.ensureWidgetVisible(self.mark_rows[k], 0, 120)
+        self.follow()
+
+    def show_target(self, seconds):
+        """While a mark is dragged: the line it would land on, lit and in view."""
+        i = self.line_from(seconds)
+        for j, line in enumerate(self.lines):
+            line.lit(j == i)
+        self.current = -1    # lit again by follow() once the drag ends
+        if 0 <= i < len(self.lines):
+            self.scroll.ensureWidgetVisible(self.lines[i], 0, 120)
 
     def copy_text(self):
         """The name, then every turn with its time, as in the .txt file."""
@@ -699,19 +1043,24 @@ class TranscriptWindow(QWidget):
 
     # ---- search
     def search(self):
-        q = self.box.text()
-        self.hits = self._tx.find(self.segs, q)
-        for i in self.marked - set(self.hits):
-            self.lines[i].setText(_esc(self.segs[i].text))
-        for i in self.hits:
-            self.lines[i].setText(self._tx.mark(self.segs[i].text, q, *MARK))
-        self.marked = set(self.hits)
+        self.hits = self._tx.find(self.segs, self.box.text())
+        self.search_marks()
         # The first match at or after where it is now, so typing does not jump back to the top.
         here = self.current if self.current >= 0 else 0
         self.hit = next((k for k, i in enumerate(self.hits) if i >= here), 0) if self.hits else -1
         if self.hit >= 0:
             self.scroll.ensureWidgetVisible(self.lines[self.hits[self.hit]], 0, 120)
         self.show_count()
+
+    def search_marks(self):
+        """The words found, marked in their lines; lines no longer found plain again."""
+        q = self.box.text()
+        for i in self.marked - set(self.hits):
+            if i < len(self.lines):
+                self.lines[i].setText(_esc(self.segs[i].text))
+        for i in self.hits:
+            self.lines[i].setText(self._tx.mark(self.segs[i].text, q, *MARK))
+        self.marked = set(self.hits)
 
     def show_count(self):
         self.count.setText(self._states.match_count(self.hit, len(self.hits), self.box.text()))
