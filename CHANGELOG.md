@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0 - 2026-12-04
+
+- Summary: a transcript now opens on its Summary tab: what the meeting was about, the to-dos
+  and what someone waits for (each ticked off when done, and kept), and the topics. A time
+  shows that line in the transcript and plays it; the line gets a small To do tag.
+- Summary: written on this PC by llama.cpp on the graphics chip (the CPU where there is none),
+  about 10 minutes for a 2-hour call, after the transcript and never during a recording.
+  llama.cpp (38 MB) and its model (2.5 GB) come down once, the first time.
+- Summary: a to-do is kept only if its words are in the transcript, and the speaker comes from
+  the transcript, not the model. Older transcripts get one with Write summary.
+- Copy notes: on the Summary tab, the summary and lists as plain text.
+- Rename: the summary follows the recording, as the transcript does.
+
 ## 0.8.0 - 2026-12-04
 
 - Marks: each mark is a ▼ over the timeline and a tick beside the transcript's scrollbar;

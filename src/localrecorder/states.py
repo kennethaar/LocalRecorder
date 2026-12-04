@@ -170,6 +170,29 @@ def search_summary(query: str, lines: int, meetings: int, similar: int = 0) -> s
     return text + (", and %d that may be about it" % similar if similar else "")
 
 
+def notes_status(status: str, part: int, parts: int, download: str = "", error: str = "") -> str:
+    """The Summary tab before its notes are there. status: "" (none yet), waiting, busy, failed."""
+    if status == "waiting":
+        return "The summary is written after the transcript. It starts by itself."
+    if status == "busy":
+        if download:
+            return download
+        return "Writing the summary: part %d of %d" % (max(part, 1), parts) if parts else "Writing the summary: getting ready..."
+    if status == "failed":
+        return "The summary could not be written." + (" " + error if error else "")
+    return "No summary yet."
+
+
+def todo_heading(total: int, left: int) -> str:
+    if not total:
+        return "To do"
+    return "To do · %d of %d left" % (left, total) if left else "To do · all done"
+
+
+def waiting_heading(total: int) -> str:
+    return "Waiting for · %d" % total if total else "Waiting for"
+
+
 SIMILAR_HEADING = "Similar"
 SIMILAR_LOOKING = "Looking for lines that may be about it..."
 
@@ -186,13 +209,14 @@ def help_html(version: str, shortcut: str) -> str:
         "<b>Local Recorder %s</b><p>Record your calls. Get a transcript. "
         "Your calls never leave your PC, so transcripts take a while.</p>"
         "<ol><li>Join a call: recording starts by itself (Discard if you do not want it).%s</li><li>%s</li>"
-        "<li>The transcript is written for you and opens when it is ready. Click "
-        "any line to hear the call from there. Space plays and pauses.</li></ol>"
+        "<li>The transcript and a summary with to-dos are written for you; the meeting opens on "
+        "its summary when it is ready. Click any line of the transcript to hear the call from there. "
+        "Space plays and pauses.</li></ol>"
         "<p><b>Mark this</b> on the panel%s marks a moment you need; the transcript shows it.</p>"
         "<p><b>Search</b> in this menu finds words in every transcript; Ctrl+F searches the one you have open.</p>"
         "<p><b>Others</b> is what your speakers played, or in a call only the call app. <b>Me</b> is your "
         "microphone. A bar stays empty while someone talks? Pick the right device in Settings.</p>"
         "<p>The others are not told automatically: click <b>Tell the others</b> on the panel.</p>"
         "<p>Once a week it asks GitHub if there is a new version.</p>"
-        "<p>Coming as plugins: speaker names, GPU speed, summaries.</p>"
+        "<p>Coming as plugins: speaker names, GPU speed.</p>"
     ) % (version, press, again, mark)

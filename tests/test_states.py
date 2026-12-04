@@ -93,4 +93,26 @@ def test_help_explains_mark_this_and_names_its_shortcut_only_when_it_works():
 
 
 def test_help_names_the_plugins_that_are_coming():
-    assert "Coming as plugins: speaker names, GPU speed, summaries." in states.help_html("0.7.0", "")
+    assert "Coming as plugins: speaker names, GPU speed." in states.help_html("0.9.0", "")
+
+
+def test_help_says_the_summary_opens_by_itself():
+    assert "opens on its summary when it is ready" in states.help_html("0.9.0", "")
+    assert "to-dos" in states.help_html("0.9.0", "")
+
+
+def test_summary_tab_says_how_far_the_summary_is():
+    assert states.notes_status("", 0, 0) == "No summary yet."
+    assert states.notes_status("waiting", 0, 0) == "The summary is written after the transcript. It starts by itself."
+    assert states.notes_status("busy", 0, 0) == "Writing the summary: getting ready..."
+    assert states.notes_status("busy", 4, 13) == "Writing the summary: part 4 of 13"
+    assert states.notes_status("busy", 0, 0, "Downloading the notes model, only this first time: 1.0 of 2.5 GB.") ==         "Downloading the notes model, only this first time: 1.0 of 2.5 GB."
+    assert states.notes_status("failed", 0, 0, error="No graphics chip.") == "The summary could not be written. No graphics chip."
+
+
+def test_summary_headings_count_what_is_left():
+    assert states.todo_heading(2, 1) == "To do · 1 of 2 left"
+    assert states.todo_heading(2, 0) == "To do · all done"
+    assert states.todo_heading(0, 0) == "To do"
+    assert states.waiting_heading(1) == "Waiting for · 1"
+    assert states.waiting_heading(0) == "Waiting for"

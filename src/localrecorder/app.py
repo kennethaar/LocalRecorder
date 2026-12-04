@@ -13,7 +13,7 @@ from PySide6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QI
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QSystemTrayIcon
 
-from . import APP_NAME, VERSION, audio, detect, instance, log, marks, meaning, naming, shortcut, states, transcript, update, wav
+from . import APP_NAME, VERSION, audio, detect, instance, log, marks, meaning, naming, notes, shortcut, states, transcript, update, wav
 from .paths import app_dir, log_path
 from .settings import Settings
 from .txqueue import Queue
@@ -70,6 +70,16 @@ class App(QObject):
         self.tx_done = False
         self.tx_rename = ""         # a name given with Rename while transcribing; applied when it ends
         self.tx_tsv = app_dir() / "transcribe.tsv"
+        # Notes (summary, to-dos...): after each transcript, one at a time, in a child process.
+        self.nt = None
+        self.nt_wav = ""
+        self.nt_waiting = []
+        self.nt_part = self.nt_parts = 0
+        self.nt_download = ""
+        self.nt_error = ""
+        self.nt_done = False
+        self.nt_failed = {}         # wav -> why its summary could not be written
+        self.nt_out = app_dir() / "notes.json"
         self.shrinking = None       # the helper turning a transcribed WAV into an M4A
         self.shrink_wav = ""
         self.shrink_failed = set()  # tried again only at the next start
@@ -305,6 +315,7 @@ class App(QObject):
             self.continuing = False
             self.next_phase = ""
         if self.closing and self.cap is None:
+            self.stop_notes()
             self.qapp.exit(0)   # quit() would ask the windows, and the panel says no
 
     def saved(self, path, kind, note, full):
@@ -414,6 +425,11 @@ class App(QObject):
         say("Renamed to %s" % new)
         if self.tx_wav == wav:
             self.tx_wav = str(new)
+        if self.nt_wav == wav:
+            self.nt_wav = str(new)
+        self.nt_waiting = [str(new) if w == wav else w for w in self.nt_waiting]
+        if wav in self.nt_failed:
+            self.nt_failed[str(new)] = self.nt_failed.pop(wav)
         self.queue.waiting = [str(new) if w == wav else w for w in self.queue.waiting]
         if self.s.latest == wav:
             self.s.latest = str(new)
@@ -508,6 +524,8 @@ class App(QObject):
             self.show_state()
         if self.tx_state == "Working" and self.notice.isVisible() and self.notice_wav == self.tx_wav:
             self.update_notice()
+        if self.nt is None and self.nt_waiting and self.state == "Ready" and self.tx_state != "Working":
+            self.start_notes(self.nt_waiting.pop(0))
 
     def show_state(self):
         if self.state == "Recording":
@@ -672,9 +690,12 @@ class App(QObject):
         win = TranscriptWindow(title, segs, player, lambda: self.state not in ("Recording", "Starting", "Saving"),
                                lambda: open_text(win.wav), lambda: self.transcribe_again(win.wav),
                                lambda: self.rename(win.wav), lambda: show_in_folder(win.wav), marks.read(wav),
-                               lambda seconds: self.save_marks(win.wav, seconds))
+                               lambda seconds: self.save_marks(win.wav, seconds), notes=notes.read(wav),
+                               notes_status=self.notes_state(wav), save_notes=lambda n: self.keep_notes(win.wav, n),
+                               write_notes=lambda: self.queue_notes(win.wav))
         win.wav = wav
         self.players[wav] = win
+        self.show_notes(wav)
         win.closed.connect(lambda: QTimer.singleShot(1000, self.shrink_next))
         win.show()
         if line >= 0:
@@ -756,6 +777,7 @@ class App(QObject):
                 say("Transcript ready: %s" % txt)
                 wav = self.apply_tx_rename(wav)
                 self.notify("Transcript ready: " + naming.recording_title(Path(wav))[0])
+                self.queue_notes(wav)
             except Exception as e:
                 self.tx_state, self.tx_error = "Error", "Could not write the transcript: %s" % e
         elif self.tx_state == "Working":
@@ -784,6 +806,104 @@ class App(QObject):
             self.apply_tx_rename(self.tx_wav)
         self.show_state()
 
+    # ------------------------------------------------------------ notes
+    def notes_state(self, wav):
+        if self.nt is not None and wav == self.nt_wav:
+            return "busy"
+        if wav in self.nt_waiting:
+            return "waiting"
+        return "failed" if wav in self.nt_failed else ""
+
+    def show_notes(self, wav):
+        """The open transcript window of wav, told how far its summary is."""
+        win = self.players.get(wav)
+        if win is not None:
+            busy = self.notes_state(wav) == "busy"
+            win.show_notes_status(self.notes_state(wav), self.nt_part if busy else 0, self.nt_parts if busy else 0,
+                                  self.nt_download if busy else "", self.nt_failed.get(wav, ""))
+
+    def queue_notes(self, wav):
+        """After a transcript (or Write summary / Try again): its notes, when the app is free."""
+        busy = self.nt is not None and self.nt_wav == wav
+        if busy or wav in self.nt_waiting or not naming.transcript_path(Path(wav), "srt").exists():
+            return
+        self.nt_failed.pop(wav, None)
+        self.nt_waiting.append(wav)
+        say("Summary waits: %s" % wav)
+        self.show_notes(wav)
+
+    def start_notes(self, wav):
+        self.nt_wav, self.nt_part, self.nt_parts, self.nt_download = wav, 0, 0, ""
+        self.nt_error, self.nt_done = "", False
+        self.nt_out.unlink(missing_ok=True)
+        say("Summary %s" % wav)
+        self.nt = QProcess(self)
+        self.nt.readyReadStandardOutput.connect(self.notes_output)
+        self.nt.finished.connect(self.notes_finished)
+        self.nt.start(child_python()[0], child_python()[1:] + ["localrecorder.notes",
+                      str(naming.transcript_path(Path(wav), "srt")), str(self.nt_out), "--from-app"])
+        self.show_notes(wav)
+
+    def notes_output(self):
+        while self.nt is not None and self.nt.canReadLine():
+            try:
+                msg = json.loads(bytes(self.nt.readLine()).decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            st = msg.get("state")
+            if st == "Working":
+                self.nt_part, self.nt_parts = msg.get("part", 0), msg.get("parts", 0)
+                self.nt_download = msg.get("download", "")
+            elif st == "Done":
+                self.nt_done = True
+            elif st == "Error":
+                self.nt_error = msg.get("detail", "")
+        self.show_notes(self.nt_wav)
+
+    def notes_finished(self, code, _status):
+        self.notes_output()
+        proc, self.nt = self.nt, None
+        if proc is None:
+            return
+        err = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
+        proc.deleteLater()
+        wav = self.nt_wav
+        win = self.players.get(wav)
+        try:
+            if not self.nt_done:
+                raise RuntimeError(self.nt_error or "It stopped (exit %s). The log has the details." % code)
+            n = json.loads(self.nt_out.read_text(encoding="utf-8"))
+            notes.write(wav, n)
+            say("Summary ready: %s" % notes.path(wav))
+            if win is not None:
+                win.set_notes(n)
+            if win is None or not win.isVisible():
+                self.notify("Summary ready: " + naming.recording_title(Path(wav))[0])
+        except Exception as e:
+            if err:
+                say("Notes helper said: " + err[-3000:])
+            self.nt_failed[wav] = str(e)
+            say("Summary failed: %s" % e)
+        self.show_notes(wav)
+        QTimer.singleShot(1000, self.shrink_next)   # it waited for the summary
+
+    def stop_notes(self):
+        """At exit: its stdin closes, so it stops llama-server before it goes."""
+        proc, self.nt = self.nt, None
+        if proc is not None:
+            proc.finished.disconnect()
+            proc.closeWriteChannel()
+            if not proc.waitForFinished(5000):
+                proc.kill()
+                proc.waitForFinished(3000)
+
+    def keep_notes(self, wav, n):
+        """A to-do ticked off in the Summary tab."""
+        try:
+            notes.write(wav, n)
+        except OSError as e:
+            say("Could not save the notes: %s" % e)
+
     def index_meaning(self):
         """Readies new transcripts for search by meaning, in the background (meaning.py)."""
         folder = Path(self.s.folder)
@@ -803,6 +923,7 @@ class App(QObject):
         used = set(self.queue.waiting) | {w for w, win in self.players.items() if win.isVisible()}
         if self.tx_state == "Working":
             used.add(self.tx_wav)
+        used |= set(self.nt_waiting) | ({self.nt_wav} if self.nt is not None else set())
         return used
 
     def shrink_next(self):
@@ -908,6 +1029,7 @@ class App(QObject):
             self.closing = True
             self.stop()
             return
+        self.stop_notes()
         self.qapp.exit(0)   # quit() would ask the windows, and the panel says no
 
     def restart(self):

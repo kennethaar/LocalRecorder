@@ -1,6 +1,6 @@
 # Local Recorder
 
-Record your calls. Get a transcript. Your calls never leave your PC.
+Record your calls. Get a transcript and a summary with your to-dos. Your calls never leave your PC.
 
 For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discord, and others.
 
@@ -11,8 +11,9 @@ For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discor
 1. Join a call: recording starts by itself, and the panel shows it. **Discard** if you do not
    want it. Or press **Ctrl+Alt+R**, or **Start recording** on the panel.
 2. Press it again, or **Stop**.
-3. The transcript is written for you and opens when it is ready. Click any line to hear the
-   call from there.
+3. The transcript is written for you and opens on its **Summary** when it is ready: what the
+   meeting was about, the to-dos and what you wait for, ticked off as you go. Click any line,
+   or a to-do's time, to hear the call from there.
 
 ![The panel while recording](docs/panel.png)
 
@@ -57,11 +58,13 @@ Tested on Windows 11 and on Linux with KDE Plasma.
 
 ## What leaves your PC
 
-Your recordings and transcripts never do. Transcribing and search run on your PC, which is why a
-transcript takes a while. The app goes online only to:
+Your recordings, transcripts and summaries never do. Transcribing, summaries and search run on
+your PC, which is why they take a while. The app goes online only to:
 
 - download uv, Python and the app's libraries on the first start (from GitHub and PyPI),
-- download the speech and search models once (from Hugging Face),
+- download the speech, search and summary models once (from Hugging Face),
+- download llama.cpp, which writes the summaries, once (from its GitHub releases, checked
+  against its published checksum),
 - ask GitHub once a week if there is a new version.
 
 ## Where things are
@@ -69,8 +72,8 @@ transcript takes a while. The app goes online only to:
 | What | Windows | Linux |
 | --- | --- | --- |
 | Recordings and transcripts | `Documents\Meeting Recordings` (change it in Settings) | `~/Documents/Meeting Recordings` |
-| Settings, log, search index | `%LOCALAPPDATA%\LocalRecorder` | `~/.local/share/localrecorder` |
-| Speech and search models | `%USERPROFILE%\.cache\huggingface` | `~/.cache/huggingface` |
+| Settings, log, search index, llama.cpp | `%LOCALAPPDATA%\LocalRecorder` | `~/.local/share/localrecorder` |
+| Speech, search and summary models | `%USERPROFILE%\.cache\huggingface` | `~/.cache/huggingface` |
 
 Something wrong? Open an issue on GitHub and attach `localrecorder.log` from the second row
 (**Settings > Open log file**). Read it first: it names your files and devices.
@@ -82,8 +85,9 @@ Exit the app from its menu. Then delete:
 1. this folder,
 2. the settings folder from the table above,
 3. the models in the Hugging Face folder (`models--mobiuslabsgmbh--faster-whisper-large-v3-turbo`,
-   `models--Systran--faster-whisper-large-v3` and
-   `models--Xenova--paraphrase-multilingual-MiniLM-L12-v2`), if nothing else uses them,
+   `models--Systran--faster-whisper-large-v3`, `models--istupakov--parakeet-tdt-0.6b-v2-onnx`,
+   `models--Xenova--paraphrase-multilingual-MiniLM-L12-v2` and
+   `models--unsloth--Qwen3-4B-Instruct-2507-GGUF`), if nothing else uses them,
 4. on Linux: `~/.config/autostart/localrecorder.desktop` and
    `~/.local/share/applications/localrecorder-*.desktop`.
 
@@ -93,7 +97,6 @@ Your recordings stay where they are until you delete them.
 
 - **Speaker names:** "Others 1" and "Others 2" in a group call, which you can rename.
 - **GPU speed:** transcripts several times faster on an NVIDIA graphics card.
-- **Summaries:** a short summary and what you promised, made by a model on your PC.
 
 ## License
 

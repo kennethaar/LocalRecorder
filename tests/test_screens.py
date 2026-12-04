@@ -1,4 +1,5 @@
 """Where the floating windows appear."""
+import json
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -161,6 +162,7 @@ def test_settings_offers_the_shortcut_only_where_it_works(monkeypatch):
 def test_copy_text_puts_the_whole_transcript_on_the_clipboard():
     from PySide6.QtGui import QGuiApplication
     w, _ = _transcript_window()
+    w.tabs.setCurrentIndex(0)   # Copy text is on the Transcript tab
     _click(w, "copy")
     assert QGuiApplication.clipboard().text() == "Weekly \u00b7 Wed 3 Dec, 18:26\n\n[00:00:00] Me: Hello there.\n"
     assert any("Copied" in t for t in _texts(w))
@@ -213,3 +215,65 @@ def test_without_a_tray_minimising_while_recording_brings_the_panel_back():
     for _ in range(3):
         app.processEvents()
     assert not p.isMinimized()
+
+
+NOTES = {"summary": "The cloud bill went up again.", "topics": [{"at": 3.0, "title": "Budget"}],
+         "todos": [{"at": 0.0, "who": "Me", "text": "send a breakdown by Friday", "done": False}],
+         "waiting": []}
+
+
+def _notes_window(notes=None, status="", **kw):
+    from localrecorder import transcript
+    from localrecorder.windows import TranscriptWindow
+    _app()
+    segs = transcript.parse_rows(["0.0	2.0	Me	I'll send a breakdown by Friday.", "3.0	4.0	Others	Great."])
+    saved, wrote = [], []
+    w = TranscriptWindow("Weekly · Wed 3 Dec, 18:26", segs, _Silent(), lambda: True, lambda: None, lambda: None,
+                         lambda: None, lambda: None, notes=notes, notes_status=status,
+                         save_notes=lambda n: saved.append(json.dumps(n)), write_notes=lambda: wrote.append(1))
+    return w, saved, wrote
+
+
+def test_transcript_window_opens_on_the_summary():
+    w, _, _ = _notes_window(NOTES)
+    assert w.tabs.tabText(w.tabs.currentIndex()) == "Summary"
+    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Transcript", "Summary"]
+    texts = _texts(w.tabs.currentWidget())
+    assert any("The cloud bill went up again." in t for t in texts)
+    assert any("To do · 1 of 1 left" in t for t in texts)
+    assert any("send a breakdown by Friday" in t for t in texts)
+    w.close()
+
+
+def test_a_todos_time_shows_its_line_in_the_transcript():
+    w, _, _ = _notes_window(NOTES)
+    _click(w.tabs.currentWidget(), "at:0.0")
+    assert w.tabs.tabText(w.tabs.currentIndex()) == "Transcript"
+    w.close()
+
+
+def test_ticking_a_todo_is_saved():
+    from PySide6.QtWidgets import QCheckBox
+    w, saved, _ = _notes_window(NOTES)
+    box, = w.tabs.currentWidget().findChildren(QCheckBox)
+    box.setChecked(True)
+    assert json.loads(saved[-1])["todos"][0]["done"] is True
+    assert any("To do · all done" in t for t in _texts(w.tabs.currentWidget()))
+    w.close()
+
+
+def test_summary_tab_shows_progress_until_the_notes_arrive():
+    w, _, _ = _notes_window(None, "busy")
+    w.show_notes_status("busy", 4, 13)
+    assert any("Writing the summary: part 4 of 13" in t for t in _texts(w.tabs.currentWidget()))
+    w.set_notes(NOTES)
+    assert any("The cloud bill went up again." in t for t in _texts(w.tabs.currentWidget()))
+    w.close()
+
+
+def test_a_transcript_without_a_summary_offers_to_write_one():
+    w, _, wrote = _notes_window(None, "")
+    assert any("No summary yet." in t for t in _texts(w.tabs.currentWidget()))
+    _click(w.tabs.currentWidget(), "write")
+    assert wrote == [1]
+    w.close()

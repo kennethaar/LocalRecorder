@@ -16,6 +16,8 @@ was made and what it replaced. Do not reopen a decision there without a new reas
 - `transcript.py`: rows → `.txt`/`.srt`, echo removal, exact search. Pure.
 - `audio.py`: reads WAV or M4A, evens out the sides for playback, shrinks a transcribed WAV to
   M4A (`python -m localrecorder.audio shrink`, a child process).
+- `notes.py`: the notes helper (child process). Summary, to-dos, waiting-fors and topics from
+  a transcript, by llama.cpp's llama-server (fetched once, pinned, SHA-256 checked) → `<name>.notes`.
 - `meaning.py`: search by meaning (an ONNX sentence model, one background thread).
 - `states.py`: every word the panel, window and tray show, per state. Pure.
 - `windows.py`: Panel, Notice (the recording window), SettingsDialog, Welcome.

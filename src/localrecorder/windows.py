@@ -844,17 +844,23 @@ class TranscriptWindow(QWidget):
     closed = Signal()
 
     def __init__(self, title, segs, player, can_play, open_text, transcribe_again, rename, show_folder, marks=(),
-                 save_marks=lambda seconds: None):
+                 save_marks=lambda seconds: None, notes=None, notes_status="", save_notes=lambda n: None,
+                 write_notes=lambda: None):
         """marks: the times pressed, from the .marks file. save_marks(seconds): writes them
-        back after the user moved one."""
+        back after the user moved one. notes: the .notes (summary, to-dos...), or None with
+        notes_status saying why (states.notes_status). save_notes(notes): after a tick.
+        write_notes(): Write summary / Try again."""
         from PySide6.QtGui import QKeySequence, QShortcut
-        from PySide6.QtWidgets import QScrollArea, QToolButton
-        from . import marks as marks_mod, states, transcript
+        from PySide6.QtWidgets import QScrollArea, QTabWidget, QToolButton
+        from . import marks as marks_mod, notes as notes_mod, states, transcript
         super().__init__()
-        self._states, self._tx, self._marks = states, transcript, marks_mod
+        self._states, self._tx, self._marks, self._notes = states, transcript, marks_mod, notes_mod
         self.segs, self.player, self.can_play = segs, player, can_play
         self.marks = [_Mark(t, marks_mod.place(t, segs)) for t in sorted(marks)]
         self.save_marks = save_marks
+        self.notes, self.save_notes, self.write_notes = notes, save_notes, write_notes
+        self.nstatus = (notes_status, 0, 0, "", "")
+        self.tags = {}
         self.resize(560, 660)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 12)
@@ -865,6 +871,21 @@ class TranscriptWindow(QWidget):
         self.heading.setWordWrap(True)
         lay.addWidget(self.heading)
         self.set_title(title)
+
+        # Transcript | Summary, opening on the summary (mockup C, 2026-12-04).
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        page = QWidget()
+        tlay = QVBoxLayout(page)
+        tlay.setContentsMargins(0, 8, 0, 0)
+        self.notes_scroll = QScrollArea()
+        self.notes_scroll.setWidgetResizable(True)
+        self.notes_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.notes_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.tabs.addTab(page, "Transcript")
+        self.tabs.addTab(self.notes_scroll, "Summary")
+        lay.addWidget(self.tabs, 1)
+        self._tag_lines()
 
         find = QHBoxLayout()
         self.box = _search_box("Search this transcript")
@@ -888,9 +909,10 @@ class TranscriptWindow(QWidget):
         find.addWidget(self.next)
         find.addSpacing(8)
         find.addWidget(self.copy_link)
-        lay.addLayout(find)
+        tlay.addLayout(find)
         self.search_timer = QTimer(self, singleShot=True, interval=150, timeout=self.search)
-        QShortcut(QKeySequence.StandardKey.Find, self, activated=lambda: (self.box.setFocus(), self.box.selectAll()))
+        QShortcut(QKeySequence.StandardKey.Find, self,
+                  activated=lambda: (self.tabs.setCurrentIndex(0), self.box.setFocus(), self.box.selectAll()))
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -900,7 +922,7 @@ class TranscriptWindow(QWidget):
         text.setSpacing(2)
         text.addWidget(self.scroll, 1)
         text.addWidget(self.rail)
-        lay.addLayout(text, 1)
+        tlay.addLayout(text, 1)
         self.lens = _Lens(self)
         self.lines, self.mark_rows = [], {}
         self._fill()
@@ -945,8 +967,126 @@ class TranscriptWindow(QWidget):
         self.current = -1
         self.timer = QTimer(self, interval=100, timeout=self.follow)
         self.timer.start()
+        self._fill_notes()
+        self.tabs.setCurrentIndex(1)
         self.search()
         self.follow()
+
+    # ---- the Summary tab
+    def _tag_lines(self):
+        """Which transcript lines a to-do or waiting-for comes from: a small tag on each."""
+        self.tags = {}
+        for kind, tag in (("waiting", "Waiting for"), ("todos", "To do")):
+            for item in (self.notes or {}).get(kind, []):
+                if self.segs:
+                    self.tags[self.line_from(item["at"])] = tag
+
+    def _line_html(self, i, html=None):
+        html = _esc(self.segs[i].text) if html is None else html
+        tag = self.tags.get(i)
+        return html + ("&nbsp; <span style='color:#3fa66a; font-size:small'>· %s</span>" % tag if tag else "")
+
+    def _fill_notes(self):
+        """The summary, To do and Waiting for (each ticked off when done), and the topics. A time
+        shows that line in the transcript and plays it. Before the notes: how far they are."""
+        from PySide6.QtWidgets import QCheckBox
+        body = QWidget()
+        col = QVBoxLayout(body)
+        col.setContentsMargins(0, 10, 0, 4)
+        col.setSpacing(6)
+        n, st = self.notes, self._states
+        duration = self.player.duration
+        go = lambda href: self.show_line(float(href[3:])) if href.startswith("at:") else (
+            self.write_notes() if href == "write" else self.copy_notes())
+        if n is None:
+            status, part, parts, download, error = self.nstatus
+            col.addWidget(_label(st.notes_status(status, part, parts, download, error), quiet=status != "failed"))
+            if status in ("", "failed"):
+                again = _link(go)
+                again.setText("<a href='write'>%s</a>" % ("Try again" if status == "failed" else "Write summary"))
+                col.addWidget(again)
+        else:
+            col.addWidget(_label("Summary", bold=True, quiet=True))
+            summary = _label(n.get("summary", ""))
+            summary.setTextFormat(Qt.TextFormat.PlainText)
+            summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            col.addWidget(summary)
+            for kind in ("todos", "waiting"):
+                items = n.get(kind, [])
+                head = _label(bold=True, quiet=True)
+                col.addSpacing(10)
+                col.addWidget(head)
+
+                def show_head(head=head, kind=kind, items=items):
+                    left = sum(1 for i in items if not i.get("done"))
+                    head.setText(st.todo_heading(len(items), left) if kind == "todos" else st.waiting_heading(len(items)))
+                show_head()
+                if not items:
+                    col.addWidget(_label("None found.", quiet=True))
+                for k, item in enumerate(items):
+                    row = QHBoxLayout()
+                    box = QCheckBox()
+                    words = "%s  %s" % (item["who"], item["text"])
+                    box.setAccessibleName(words)
+                    what = _label("<b>%s</b>&nbsp; %s" % (_esc(item["who"]), _esc(item["text"])))   # wraps; a checkbox's text would not
+                    what.mousePressEvent = lambda e, box=box: box.toggle()
+                    what.setStyleSheet(QUIET if item.get("done") else "")
+                    box.setChecked(bool(item.get("done")))
+                    box.toggled.connect(lambda on, kind=kind, k=k, show_head=show_head, what=what:
+                                        (what.setStyleSheet(QUIET if on else ""), self.tick(kind, k, on, show_head)))
+                    row.addWidget(box, 0, Qt.AlignmentFlag.AlignTop)
+                    row.addWidget(what, 1)
+                    at = _link(go)
+                    at.setText("<a href='at:%s'>%s ▶</a>" % (item["at"], st.short_time(item["at"], duration)))
+                    at.setToolTip("Show this line in the transcript and play it")
+                    row.addWidget(at)
+                    col.addLayout(row)
+            if n.get("topics"):
+                col.addSpacing(10)
+                col.addWidget(_label("Topics", bold=True, quiet=True))
+                for t in n["topics"]:
+                    topic = _link(go)
+                    topic.setText("<a href='at:%s'>%s</a>&nbsp; %s" % (t["at"], st.short_time(t["at"], duration), _esc(t["title"])))
+                    col.addWidget(topic)
+            col.addSpacing(10)
+            self.copy_notes_link = _link(go)
+            self.copy_notes_link.setText("<a href='copy'>Copy notes</a>")
+            col.addWidget(self.copy_notes_link)
+        col.addStretch(1)
+        self.notes_scroll.setWidget(body)
+
+    def tick(self, kind, k, on, show_head):
+        self.notes[kind][k]["done"] = on
+        show_head()
+        self.save_notes(self.notes)
+
+    def copy_notes(self):
+        QGuiApplication.clipboard().setText(self._notes.text(self.windowTitle(), self.notes, self.player.duration))
+        self.copy_notes_link.setText("Copied")
+        QTimer.singleShot(2500, lambda: self.copy_notes_link.setText("<a href='copy'>Copy notes</a>"))
+
+    def show_line(self, seconds):
+        """From the Summary tab: the line in the transcript, playing from there."""
+        self.tabs.setCurrentIndex(0)
+        if self.segs:
+            self.go_to(self.line_from(seconds), play=True)
+
+    def show_notes_status(self, status, part=0, parts=0, download="", error=""):
+        """How far the summary is, while there are no notes yet."""
+        if self.nstatus != (status, part, parts, download, error):
+            self.nstatus = (status, part, parts, download, error)
+            if self.notes is None:
+                self._fill_notes()
+
+    def set_notes(self, n):
+        """The notes arrived (or were written again): shown, and the lines they come from tagged."""
+        self.notes = n
+        self._tag_lines()
+        for i, line in enumerate(self.lines):
+            line.setText(self._line_html(i))
+        self.marked = set()
+        self.search_marks()
+        self._fill_notes()
 
     def _fill(self):
         """The transcript's turns and lines, with a \u2605 Marked row before the line each mark
@@ -971,7 +1111,7 @@ class TranscriptWindow(QWidget):
                 head.addStretch(1)
                 col.addSpacing(10)
                 col.addLayout(head)
-            line = _Line(i, _esc(s.text))
+            line = _Line(i, self._line_html(i))
             line.chosen.connect(self.play_line)
             col.addWidget(line)
             self.lines.append(line)
@@ -1057,9 +1197,9 @@ class TranscriptWindow(QWidget):
         q = self.box.text()
         for i in self.marked - set(self.hits):
             if i < len(self.lines):
-                self.lines[i].setText(_esc(self.segs[i].text))
+                self.lines[i].setText(self._line_html(i))
         for i in self.hits:
-            self.lines[i].setText(self._tx.mark(self.segs[i].text, q, *MARK))
+            self.lines[i].setText(self._line_html(i, self._tx.mark(self.segs[i].text, q, *MARK)))
         self.marked = set(self.hits)
 
     def show_count(self):
@@ -1085,6 +1225,7 @@ class TranscriptWindow(QWidget):
 
     def find_and_play(self, query, index):
         """From Search recordings: the same words marked, at that line, playing from there."""
+        self.tabs.setCurrentIndex(0)
         self.box.setText(query)
         self.search()
         if index in self.hits:

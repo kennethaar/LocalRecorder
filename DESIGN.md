@@ -242,6 +242,33 @@ snapping to line starts, with a lens of the call and the lines around it; ‚Üê ‚Ü
 mark a line. A moved mark is written back. Left out: the suggested todos of that mockup (no
 model suggests them yet) and the button back to the playing line (the line is followed already).
 
+### 16. Summaries by llama.cpp on the graphics chip, each item checked against the transcript (0.9.0)
+
+The transcript window opens on a **Summary** tab: the summary, To do and Waiting for (ticked
+off, kept in `<name>.notes`), and topics, each time a link to its line. Of three mockups
+(2026-12-04), the maintainer picked tabs (C), named the tab Summary and made it the default.
+
+The model is Qwen3-4B-Instruct-2507. Measured 2026-12-04 on a real 1 h 43 min call (Core
+Ultra 7 255U, Intel iGPU), the same model, prompt and checks on both engines:
+- **onnxruntime-genai** (int4, CPU; already near the app's onnxruntime): 29.4 min.
+- **llama.cpp**, Vulkan build (Q4_K_M, iGPU): **9.6 min**. Chosen. Vulkan runs on Intel, AMD
+  and NVIDIA alike, so no per-vendor build; where it will not start, the same build runs on
+  the CPU. It is one more program, so it is pinned to one release and checked against its
+  SHA-256, fetched by the notes helper the first time (not by the launcher, so a PC that
+  never writes a summary never fetches it). llama-server listens on 127.0.0.1 only.
+- Phi-4-mini (ONNX) was unusable.
+
+A 4B model invents to-dos: it listed advice as to-dos and gave "Me" promises others made. So
+the model copies the words each item comes from; an item whose words are not in that piece
+is dropped, the speaker is taken from the transcript, and a yes/no question checks it once
+more. A JSON schema (llama.cpp's grammar) keeps every answer readable. Waiting-fors are still
+weak: the model finds few. The section stays, empty lists say "None found."
+
+Two stalls in testing were the PC going into Modern Standby, which pauses programs: the
+helper keeps the PC awake while it works (Windows). It runs after the transcript, one at a
+time and never during a recording, so a call never shares the graphics chip with it.
+Not chosen yet: OpenVINO GenAI (Intel only) and the DirectML build of onnxruntime-genai.
+
 ## Similar projects (researched 2026-12-02)
 
 | Project | Platforms | Capture | Speech | Take-away |
