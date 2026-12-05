@@ -119,7 +119,6 @@ class App(QObject):
         self.panel.closed.connect(self.panel_hidden)
         self.notice = Notice()
         self.notice.primary.connect(self.notice_primary)
-        self.notice.show_file.connect(lambda: show_in_folder(self.notice_wav))
         self.notice.rename.connect(lambda: self.rename(self.notice_wav))
         self.notice.closed.connect(self.tell_tray)
 

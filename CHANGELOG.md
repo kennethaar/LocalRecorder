@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.4 - 2026-12-05
+
+- Recording window: opens inside the screen; it showed below the edge for a moment and then
+  jumped up, and did again when it grew to show the progress.
+- Recording window: can be minimised, and is in the taskbar so it can be found again.
+- Recording window: Show in folder is gone; the transcript window's menu still has it.
+- Panel: without a tray, it is now really in the Windows taskbar, so minimising it no longer
+  loses it.
+
 ## 0.16.3 - 2026-12-05
 
 - Words: each thing is said once, where it is needed (Krug). Why to ask first is on the Tell

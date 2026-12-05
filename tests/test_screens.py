@@ -45,6 +45,51 @@ def test_recording_window_stays_on_screen_when_it_grows():
     assert _inside(w)
 
 
+def _every_place(w):
+    """Where w is each time it shows, moves or changes size while shown."""
+    from PySide6.QtCore import QEvent, QObject
+    seen = []
+
+    class Spy(QObject):
+        def eventFilter(self, o, e):
+            if e.type() in (QEvent.Type.Show, QEvent.Type.Move, QEvent.Type.Resize) and o.isVisible():
+                seen.append(o.frameGeometry())
+            return False
+
+    w._spy = Spy()
+    w.installEventFilter(w._spy)
+    return seen
+
+
+def test_recording_window_is_never_seen_off_screen_not_even_for_a_moment():
+    """It opened where the panel was, below the screen's edge, then jumped up; and again when it
+    grew from Recording saved to Transcribing (2026-12-05)."""
+    from PySide6.QtGui import QGuiApplication
+    from localrecorder.windows import Notice
+    app = _app()
+    screen = QGuiApplication.primaryScreen().availableGeometry()
+    w = Notice()
+    seen = _every_place(w)
+    w.show_view("Recording saved", "Recording", "Saturday", True, "Transcribe")
+    w.show_at(screen.right() - 300, screen.bottom() - 40)
+    app.processEvents()
+    w.show_view("Transcribing", "Recording", "Saturday", True, "Cancel", "A longer line\nover\nseveral\nrows", -1)
+    app.processEvents()
+    assert seen and all(screen.contains(f) for f in seen), [f.getRect() for f in seen]
+
+
+def test_recording_window_can_be_minimised_and_has_no_show_in_folder():
+    from PySide6.QtCore import Qt
+    from localrecorder.windows import Notice
+    _app()
+    w = Notice()
+    w.show_view("Transcribing", "Recording", "Saturday", True, "Cancel", "Getting ready...", -1)
+    flags = w.windowFlags()
+    assert flags & Qt.WindowType.WindowMinimizeButtonHint and not flags & Qt.WindowType.WindowMaximizeButtonHint
+    assert (flags & Qt.WindowType.WindowType_Mask) == Qt.WindowType.Window   # in the taskbar, so it comes back
+    assert not any("Show in folder" in t for t in _texts(w))
+
+
 def _texts(widget):
     """Every word on screen: labels, buttons, and the transcript's lines."""
     from PySide6.QtWidgets import QAbstractButton, QLabel

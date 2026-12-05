@@ -2,4 +2,4 @@
 them here. Nothing is uploaded."""
 
 APP_NAME = "Local Recorder"
-VERSION = "0.16.3"
+VERSION = "0.16.4"

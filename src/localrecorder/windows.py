@@ -3,6 +3,8 @@
 Layout rules from the Windows app: the same margin all round, one primary button at the bottom
 right, quiet links on the row above it, no space held for hidden controls. The panel and the
 recording window never take focus: the user is typing in a call."""
+import sys
+
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
@@ -72,6 +74,17 @@ class Floating(QWidget):
             self.hide()
             self.closed.emit()
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        if sys.platform == "win32" and (self.windowFlags() & Qt.WindowType.WindowType_Mask) == Qt.WindowType.Window:
+            # Windows leaves a window that never takes focus out of the taskbar; minimised, it
+            # could not be found again. WS_EX_APPWINDOW puts it there.
+            import ctypes
+            h, user32 = int(self.winId()), ctypes.windll.user32
+            ex = user32.GetWindowLongW(h, -20)
+            if not ex & 0x40000:
+                user32.SetWindowLongW(h, -20, ex | 0x40000)
+
     def changeEvent(self, e):
         super().changeEvent(e)
         if getattr(self, "minimise_on_close", False) and self.isMinimized() and not self.can_close():
@@ -82,29 +95,63 @@ class Floating(QWidget):
         if self.isVisible():
             self.moved.emit(self.x(), self.y())
 
-    def fit(self):
+    def _target_size(self):
+        """The size adjustSize() would give, without resizing yet: activating the layout as it
+        is would grow a shown window on the spot, before it can be moved."""
+        from PySide6.QtWidgets import QLayout
+        old = self.box.sizeConstraint()
+        self.box.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         self.box.activate()
-        self.adjustSize()
-        if self.isVisible():
-            self.keep_on_screen()
+        s = self.sizeHint().expandedTo(self.minimumSizeHint())
+        if self.box.hasHeightForWidth():
+            s.setHeight(max(s.height(), self.box.totalHeightForWidth(s.width())))
+        self.box.setSizeConstraint(old)
+        return s
 
-    def keep_on_screen(self):
-        """Moves the window, title bar included, inside the screen it is on. The recording
-        window opens where the panel was and is taller, so it could reach below the screen."""
-        f = self.frameGeometry()
+    def _margins(self):
+        """The title bar and border: known once the native window exists, before it shows."""
+        from PySide6.QtCore import QMargins
+        self.winId()
+        return self.windowHandle().frameMargins() if self.windowHandle() else QMargins()
+
+    def _inside(self, x, y, size):
+        """Where the window's outer corner (as move() takes it) goes so all of it, title bar
+        included, is on the screen it is on, at the given inner size."""
+        from PySide6.QtCore import QRect
+        m = self._margins()
+        f = QRect(x, y, size.width() + m.left() + m.right(), size.height() + m.top() + m.bottom())
         screen = QGuiApplication.screenAt(f.center()) or QGuiApplication.primaryScreen()
         area = screen.availableGeometry()
         dx = max(area.left() - f.left(), min(0, area.right() - f.right()))
         dy = max(area.top() - f.top(), min(0, area.bottom() - f.bottom()))
-        if dx or dy:
-            self.move(self.x() + dx, self.y() + dy)
+        return x + dx, y + dy
+
+    def fit(self):
+        """Takes the size its contents need. While shown, it moves and resizes in one step, so it
+        is never seen reaching off the screen (the recording window grows when it transcribes)."""
+        size = self._target_size()
+        if not self.isVisible():
+            self.resize(size)
+            return
+        from PySide6.QtCore import QRect
+        x, y = self._inside(self.x(), self.y(), size)
+        m = self._margins()
+        self.setGeometry(QRect(x + m.left(), y + m.top(), size.width(), size.height()))   # the inside, not the frame
+
+    def keep_on_screen(self):
+        """Moves the window, title bar included, inside the screen it is on. The recording
+        window opens where the panel was and is taller, so it could reach below the screen."""
+        x, y = self._inside(self.x(), self.y(), self.size())
+        if (x, y) != (self.x(), self.y()):
+            self.move(x, y)
 
     def show_at(self, x=-1, y=-1):
+        """Shows it at x, y, or by the clock: placed on the screen before it shows, not after."""
         self.fit()
         if x < 0 or y < 0:
             screen = QGuiApplication.primaryScreen().availableGeometry()
             x, y = screen.right() - self.width() - 24, screen.bottom() - self.height() - 24
-        self.move(x, y)
+        self.move(*self._inside(x, y, self.size()))
         self.show()
         self.keep_on_screen()
         self.raise_()
@@ -418,13 +465,21 @@ def _esc(s):
 
 class Notice(Floating):
     """One recording and its transcript: Recording saved, Waiting, Transcribing, Transcript
-    ready or Transcription failed. Closing it hides it; transcribing goes on."""
+    ready or Transcription failed. Closing it hides it; transcribing goes on. It is in the
+    taskbar with a minimise button, so it can be put away and found again while it works."""
     primary = Signal()
-    show_file = Signal()
     rename = Signal()
 
     def __init__(self):
-        super().__init__()
+        super().__init__(in_taskbar=True)
+        self.minimise_on_close = False   # × hides it, as before
+        W = Qt.WindowType
+        self.setWindowFlags(W.Window | W.CustomizeWindowHint | W.WindowTitleHint | W.WindowMinimizeButtonHint
+                            | W.WindowCloseButtonHint | W.WindowStaysOnTopHint | W.WindowDoesNotAcceptFocus)
+        # Qt would grow it in place as lines show, reaching below the screen for a moment;
+        # show_view ends in fit(), which moves and resizes in one step.
+        from PySide6.QtWidgets import QLayout
+        self.box.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         self.box.setContentsMargins(16, 14, 16, 14)
         self.heading = _label(bold=True, size=2)
         self.name = _link(lambda _: self.rename.emit())
@@ -433,7 +488,6 @@ class Notice(Floating):
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(8)
         self.line = _label()
-        self.links = _link(lambda href: self.show_file.emit())
         self.button = QPushButton("Transcribe")
         self.button.setDefault(True)
         self.button.setMinimumWidth(130)
@@ -445,8 +499,6 @@ class Notice(Floating):
         for w in (self.progress, self.line):
             w.setFixedWidth(440)
             self.box.addWidget(w)
-        self.box.addSpacing(8)
-        self.box.addWidget(self.links)
         row = QHBoxLayout()
         row.addStretch(1)
         row.addWidget(self.button)
@@ -469,7 +521,6 @@ class Notice(Floating):
             else:
                 self.progress.setRange(0, 100)
                 self.progress.setValue(percent)
-        self.links.setText("<a href='show'>Show in folder</a>")
         self.button.setText(primary)
         self.fit()
 
