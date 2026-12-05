@@ -22,6 +22,10 @@ from .transcribe import thread_count
 from .windows import Hidden, Notice, Panel, RecordingsWindow, SettingsDialog, TranscriptWindow, Welcome
 
 
+# Windows names the app above each notification (appid.py): a title saying it again is cut.
+NOTE_TITLE = "" if sys.platform == "win32" else APP_NAME
+
+
 def say(text):
     log.write(text, "app")
 
@@ -569,7 +573,7 @@ class App(QObject):
         is none, the desktop's notifications."""
         self.update_news = ""   # a click on this message opens nothing
         if self.has_tray:
-            self.tray.showMessage(APP_NAME, text, QSystemTrayIcon.MessageIcon.Warning if warning else QSystemTrayIcon.MessageIcon.Information)
+            self.tray.showMessage(NOTE_TITLE, text, QSystemTrayIcon.MessageIcon.Warning if warning else QSystemTrayIcon.MessageIcon.Information)
         elif __import__("shutil").which("notify-send"):
             subprocess.Popen(["notify-send", "--app-name", APP_NAME, "--urgency", "critical" if warning else "normal",
                               APP_NAME, text], start_new_session=True)
@@ -604,7 +608,7 @@ class App(QObject):
         self.s.told_tray = True
         self.s.save()
         if self.has_tray:
-            self.tray.showMessage(*states.TRAY_TOAST)
+            self.tray.showMessage(NOTE_TITLE, states.TRAY_TOAST[1])
 
     def recover(self):
         """Recordings left unfinished by a crash or power loss get their sizes repaired and the
@@ -1342,6 +1346,9 @@ class App(QObject):
             self.shrinking.kill()
             self.shrinking.waitForFinished(3000)
         shortcut.unregister_all()
+        if sys.platform == "win32":
+            from . import appid
+            appid.forget()   # the notifications' name and icon
         failed = uninstall.trash(p.now)
         if sys.platform == "win32":
             uninstall.start_after_exit(p.later)
@@ -1406,12 +1413,22 @@ def run(start_recording=False):
     # The panel needs all three, so on Linux the app runs through XWayland unless told otherwise.
     if sys.platform.startswith("linux") and os.environ.get("WAYLAND_DISPLAY") and "QT_QPA_PLATFORM" not in os.environ:
         os.environ["QT_QPA_PLATFORM"] = "xcb"
+    from . import appid
+    appid.claim()   # notifications say Local Recorder, not Python
     qapp = QApplication(sys.argv[:1])
     qapp.setApplicationName("localrecorder")
     qapp.setApplicationDisplayName(APP_NAME)
     qapp.setDesktopFileName("localrecorder")
     qapp.setQuitOnLastWindowClosed(False)
     qapp.setWindowIcon(tray_icon("recording"))
+    if sys.platform == "win32":
+        try:
+            from .paths import app_dir
+            icon = app_dir() / "icon.png"
+            tray_icon("recording").pixmap(64, 64).save(str(icon))
+            appid.register(icon)
+        except OSError as e:
+            say("Notification name not registered: %r" % e)
     app = App(qapp)
     if start_recording:
         QTimer.singleShot(500, app.start)

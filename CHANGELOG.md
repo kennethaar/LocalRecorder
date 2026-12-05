@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.4 - 2026-12-05
+
+- Recording: a microphone Windows shares in plain float format, as the Live! Cam Sync webcam's
+  is, records; it failed with "The microphone did not start".
+- Notifications: say Local Recorder with the red dot above them on Windows, not Python, and
+  name the app once.
+
 ## 0.17.3 - 2026-12-05
 
 - Panel: opens by the tray each time, not where it was last left, which could be the middle

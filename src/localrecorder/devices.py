@@ -15,7 +15,61 @@ class Device:
 
 def _sc():
     import soundcard
+    if sys.platform == "win32":
+        _accept_plain_float()
     return soundcard
+
+
+def _accept_plain_float():
+    """SoundCard 0.4.6 opens a device only when Windows shares it as WAVEFORMATEXTENSIBLE float,
+    and asserts otherwise. Some (the Live! Cam Sync webcam's microphone) share plain
+    WAVE_FORMAT_IEEE_FLOAT: "The microphone did not start" (2026-12-05). For those it asks for
+    32-bit float itself, which Windows converts to (SoundCard sets AUTOCONVERTPCM). The format
+    is written as bytes: SoundCard's struct puts SubFormat 2 bytes off. Once per process."""
+    import collections.abc
+    import struct
+    import uuid
+    from soundcard import mediafoundation as mf
+    client = mf._AudioClient
+    if getattr(client, "plain_float_ok", False):
+        return
+    original = client.__init__
+
+    def extensible_float(ptr):
+        pp = mf._ffi.new("WAVEFORMATEX**")
+        mf._com.check_error(ptr[0][0].lpVtbl.GetMixFormat(ptr[0], mf._ffi.cast("WAVEFORMATEXTENSIBLE**", pp)))
+        ok = pp[0][0].wFormatTag == 0xFFFE and pp[0][0].cbSize == 22
+        mf._ole32.CoTaskMemFree(pp[0])
+        return ok
+
+    def init(self, ptr, samplerate, channels, blocksize, isloopback, exclusive_mode=False):
+        if extensible_float(ptr):
+            return original(self, ptr, samplerate, channels, blocksize, isloopback, exclusive_mode)
+        self._ptr = ptr
+        if isinstance(channels, int):
+            self.channelmap = list(range(channels))
+        elif isinstance(channels, collections.abc.Iterable):
+            self.channelmap = channels
+        else:
+            raise TypeError("channels must be iterable or integer")
+        if blocksize is None:
+            blocksize = self.deviceperiod[0] * samplerate
+        n, rate = len(set(self.channelmap)), int(samplerate)
+        float_guid = uuid.UUID("00000003-0000-0010-8000-00aa00389b71").bytes_le
+        fmt = struct.pack("<HHIIHHHHI", 0xFFFE, n, rate, rate * n * 4, n * 4, 32, 22, 32, (1 << n) - 1) + float_guid
+        buf = mf._ffi.new("char[]", fmt)
+        share = mf._ole32.AUDCLNT_SHAREMODE_EXCLUSIVE if exclusive_mode else mf._ole32.AUDCLNT_SHAREMODE_SHARED
+        flags = 0x00100000 | 0x80000000 | 0x08000000 | 0x00080000   # as SoundCard: resample, convert
+        if isloopback:
+            flags |= 0x00020000
+        hr = ptr[0][0].lpVtbl.Initialize(ptr[0], share, flags, int(blocksize / samplerate * 10000000), 0,
+                                         mf._ffi.cast("WAVEFORMATEXTENSIBLE*", buf), mf._ffi.NULL)
+        mf._com.check_error(hr)
+        self.samplerate = samplerate
+        self._idle_start_time = None
+
+    client.__init__ = init
+    client.plain_float_ok = True
 
 
 def microphones() -> list[Device]:
