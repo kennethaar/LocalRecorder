@@ -197,6 +197,7 @@ def test_welcome_starts_with_what_it_does_and_that_it_stays_on_this_pc():
     texts = _texts(Welcome("Ctrl+Alt+R"))
     assert texts[0].startswith("Your calls, summarized and written down. On your PC only.")
     assert not any("Others are not told" in t for t in texts)
+    assert not any("they agree" in t for t in texts)   # the panel asks; said once, there
 
 
 def test_settings_offers_change_only_where_the_keys_can_be_changed(monkeypatch):

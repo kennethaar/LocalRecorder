@@ -1,26 +1,22 @@
 # The slides localrecorder and localrecorder.cmd show while the first start gets Python and
 # the app's libraries. Help starts with slide 1, the why. "1t|" is the title of slide 1,
 # "1|" a line of it. End on a line, not a title: the launchers count the slides by the last
-# row. Lines at most 52 characters.
+# row. Lines at most 52 characters. Each thing is said once, on the slide where it is needed (Krug).
 1t|YOUR CALLS, SUMMARIZED AND WRITTEN DOWN
-1|On your PC only. Be in the meeting, not in your
-1|notes: a summary, your to-dos, what you wait for
-1|and your bookmarks. No cloud, no account. The
-1|whole transcript too.
+1|Be in the meeting, not in your notes: a summary,
+1|your to-dos, what you wait for and your bookmarks.
+1|The whole transcript too. On your PC: no cloud,
+1|no account.
 2t|TELL OTHERS, THEN RECORD
 2|Join a call in Teams, Zoom, Meet or any other app.
 2|Click Tell others and paste the notice in the chat.
 2|Once they agree, click They agreed: Record.
+2|Recording without telling them is against the law
+2|in many places.
 3t|THEN IT WRITES FOR YOU
-3|After the call: a summary, your to-dos, what you
-3|wait for, and the transcript.
+3|After the call the summary opens.
 3|Click a line to hear that part of the call.
 4t|FIND IT AGAIN
 4|Bookmark keeps a moment you need later.
 4|Search finds words in every call, and lines
 4|that mean the same.
-5t|ASK FIRST
-5|Recording a call without telling the others is
-5|against the law in many places. Nothing records
-5|until you click They agreed. Copy notice copies
-5|the notice again.

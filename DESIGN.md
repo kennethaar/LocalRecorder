@@ -399,6 +399,9 @@ picked B, the two steps:
 - **The recorder loads while it asks (0.16.1).** Starting the capture helper took 3 to 13 s on
   Windows (numpy's DLLs), and a Stop in that time saved nothing. It starts with `--ready` when
   the panel asks, opens no device, and records on `go <path>`; × or Hide ends it.
+- **Each thing once (0.16.3).** Krug: the README, slides, Help and Welcome had told the
+  ask-first rule up to three times each. Now why (the law) is told where you ask: the Tell others
+  slide and README step 2. Help says how, the slides say why; neither repeats the other's list.
 - **The banner and Discard are gone.** Both were for a recording already running; with the yes
   first, there is nothing left to tell or to throw away. Copy notice stays in the menu.
 - **The tagline follows it:** "Your calls, summarized and written down. On your PC only."

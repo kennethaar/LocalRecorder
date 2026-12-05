@@ -270,13 +270,13 @@ def help_html(version: str, shortcut: str) -> str:
     """The Help window: why (the first slide), then how, one row each. shortcut: "" where there
     is none (then Ctrl+Alt+M is not offered either)."""
     title, body = slides()[0]
-    record = "<b>%s</b> starts and stops." % shortcut if shortcut else "Or click <b>Tell others</b> on the panel."
+    record = " <b>%s</b> starts and stops." % shortcut if shortcut else ""
     mark = " (%s)" % "Ctrl+Alt+M" if shortcut else ""
-    rows = (("Record", "Join a call. <b>Tell others</b> copies a notice for the chat; once they agree, "
-                       "<b>They agreed: Record</b>. " + record),
+    # Each thing once (Krug, 2026-12-05): why asking first matters is on the slides; Copy notice
+    # is in the menu and says what it does.
+    rows = (("Record", "Join a call: <b>Tell others</b>, then <b>They agreed: Record</b>." + record),
             ("Read", "The summary opens when it is ready. Click a line to hear it."),
-            ("Find", "<b>Bookmark</b>%s keeps a moment. <b>Search</b> finds words in every call." % mark),
-            ("Ask first", "Nothing records until they agree. <b>Copy notice</b> in the menu copies the notice again."))
+            ("Find", "<b>Bookmark</b>%s keeps a moment. <b>Search</b> finds words in every call." % mark))
     return ("<b>Local Recorder %s</b><p><b>%s.</b><br>%s</p><table cellspacing='4'>%s</table>"
             % (version, title[0] + title[1:].lower().replace(" pc", " PC"), " ".join(body),
                "".join("<tr><td><b>%s</b>&nbsp;&nbsp;</td><td>%s</td></tr>" % r for r in rows)))

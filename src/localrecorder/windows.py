@@ -738,8 +738,8 @@ class Welcome(QDialog):
             _label("What should it record?", bold=True, size=2),
             _label("Me and the others: the whole call. The transcript shows who said what."),
             _label("Only me: just what you say and promise. Best with a headset."),
-            _label("Muting yourself in the call may not mute the recording. It records only after you "
-                   "tell the others and they agree. You can change this in Settings.", quiet=True),
+            _label("Muting yourself in the call may not mute the recording. You can change this in Settings.",
+                   quiet=True),
         ):
             w.setFixedWidth(440)
             lay.addWidget(w)

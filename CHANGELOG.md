@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.3 - 2026-12-05
+
+- Words: each thing is said once, where it is needed (Krug). Why to ask first is on the Tell
+  others slide and in README step 2; the Ask first slide, Help row and README section are gone.
+- Slides: the first slide names what you get, then "On your PC: no cloud, no account" once; the
+  third no longer repeats the list.
+- Help: three rows, Record, Read and Find. Copy notice is in the menu, which says what it does.
+- Welcome: no longer says it records only after they agree; the panel asks.
+- README: step 4 and Private no longer repeat the intro; Bookmark is told in step 3 only; the
+  glossary keeps the app's own words: Me, Others, To-do and Waiting for.
+
 ## 0.16.2 - 2026-12-05
 
 - README: the pictures come in the order you meet them: the panel asking, They agreed,

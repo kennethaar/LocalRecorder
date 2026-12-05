@@ -12,53 +12,41 @@ For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discor
 
    <img src="docs/ask.png" width="268" alt="The panel asks: Tell others">
 
-2. When they agree, click **They agreed: Record**. Nothing records before that. Don't want to
-   record? Click **×**.
+2. When they agree, click **They agreed: Record**. Nothing records before that: recording without
+   telling them is against the law in many places. Don't want to record? Click **×**.
 
    <img src="docs/agreed.png" width="431" alt="Then: They agreed: Record">
 
-3. While it records, **Bookmark** marks a moment you want to find again. When the call is over,
-   press **Stop**.
+3. While it records, **Bookmark** (or Ctrl+Alt+M) marks a moment you want to find again. When the
+   call is over, press **Stop**.
 
    <img src="docs/panel.png" width="411" alt="The panel while recording: the time, Bookmark and Stop">
 
-4. A while later the summary opens: what the meeting was about, your to-dos, what you wait for
-   from others, and your bookmarks. Tick off to-dos as you go. Click a time to hear the call from
-   there.
+4. A while later the summary opens. Tick off to-dos as you go. Click a time to hear the call
+   from there.
 
    <img src="docs/summary.png" width="1120" alt="The summary of a call beside its transcript">
 
 Not in a call app? Click **Tell others** on the panel, or press **Ctrl+Alt+R**.
 
-- **Bookmark** (or Ctrl+Alt+M) marks a moment you want to find again.
 - **Copy as email** copies the summary and to-dos, ready to send. Its arrow can copy for
   GroupToDo, Logseq or Obsidian instead.
 - **Search** in the menu finds words in all your calls, and lines that mean the same:
   *doctor* finds "emails from the hospital", in any language.
 - **Copy transcript** copies every word of the call.
-- Wrong microphone or speakers? **Settings**.
+- Wrong microphone or speakers, or the notice in another language? **Settings**.
 
 The app hears your voice and the others' separately, so it knows who promised what, and who said
 what.
-
-## Ask first
-
-Recording a call without telling the others is against the law in many places. So the app
-asks every time, and records only after you click **They agreed: Record**. You can change the
-notice in Settings.
 
 ## Words used
 
 | Word | What it means |
 | --- | --- |
-| **Panel** | The slim window that asks first, then shows the recording: the time, Bookmark and Stop. |
 | **Me** | You, through your microphone. |
 | **Others** | Everyone else on the call. |
-| **Bookmark** | A moment you marked while recording. |
-| **Summary** | What the meeting was about, written on your PC after the call. |
 | **To-do** | Something you promised to do. |
 | **Waiting for** | Something someone else promised you. |
-| **Transcript** | Every word of the call: who said it, and when. |
 
 ## Install
 
@@ -72,8 +60,8 @@ You need Windows 10 or 11, or Linux, and about 5 GB of free disk space.
 
 ## Private
 
-Your recordings, summaries and transcripts stay on your PC. The app goes online only to download itself and its parts the first time, and to check once a week for
-a new version.
+The app goes online only to download itself and its parts the first time, and to check once a
+week for a new version.
 
 Your recordings are in **Documents\Meeting Recordings** (you can change this in Settings).
 

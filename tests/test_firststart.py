@@ -23,21 +23,28 @@ def _slides():
     return out
 
 
-def test_slides_start_with_why_then_how_and_end_with_ask_first():
+def test_slides_start_with_why_then_how():
     titles = [t for t, _ in _slides().values()]
     assert titles[0] == "YOUR CALLS, SUMMARIZED AND WRITTEN DOWN"
     why = " ".join(_slides()[1][1])
-    order = ["summary", "to-dos", "wait for", "bookmarks", "transcript"]   # the transcript comes last
+    order = ["summary", "to-dos", "wait for", "bookmarks", "transcript", "no cloud"]   # what it does, then local
     assert [why.index(w) for w in order] == sorted(why.index(w) for w in order)
-    assert why.startswith("On your PC only.")   # the reason to pick it: few others do this
-    assert titles[-1] == "ASK FIRST"
+    assert titles[1] == "TELL OTHERS, THEN RECORD" and "ASK FIRST" not in titles
     assert "IT STARTS BY ITSELF" not in titles   # it asks first (2026-12-05)
-    assert "They agreed: Record" in " ".join(" ".join(b) for _, b in _slides().values())
+
+
+def test_the_slides_say_each_thing_once():
+    """Krug (2026-12-05): each fact on one slide, where it is needed."""
+    bodies = [" ".join(b) for _, b in _slides().values()]
+    for fact in ("to-dos", "wait for", "transcript", "They agreed", "against the law", "PC"):
+        assert sum(fact in b for b in bodies) == 1, fact
+    assert sum(" ".join(bodies).count(w) for w in ("On your PC", "no cloud")) == 2   # once each, together
+    assert "against the law" in bodies[1]   # the reason, where you ask
 
 
 def test_the_slides_use_the_panels_words():
     text = " ".join(" ".join(body) for _, body in _slides().values())
-    assert "Bookmark" in text and "Copy notice" in text and "Announce recording" not in text
+    assert "Bookmark" in text and "Tell others" in text and "Announce recording" not in text
     assert "Mark this" not in text and "Tell the others" not in text
 
 
