@@ -117,7 +117,6 @@ class App(QObject):
         self.panel.mark.connect(self.mark)
         self.marks, self.part_start = [], 0.0   # this part's marks, in seconds from its start
         self.panel.can_close = lambda: self.state not in ("Recording", "Starting", "Saving")   # Asking: closing says no
-        self.panel.moved.connect(self.remember_place)
         self.hidden = Hidden()
         self.panel.closed.connect(self.panel_hidden)
         self.notice = Notice()
@@ -168,7 +167,7 @@ class App(QObject):
         elif sys.platform != "win32":   # Ctrl+Alt+M came in 0.7.0: set up once for earlier users
             QTimer.singleShot(3000, lambda: say("Shortcut %s: %s" % (shortcut.MARK_KEYS, shortcut.register_mark()[1])))
         self.show_state()
-        self.panel.show_at(self.s.x, self.s.y)
+        self.show_panel()
 
     def warm(self):
         """Loads what opening and playing a transcript need, in the background, once the panel
@@ -236,10 +235,6 @@ class App(QObject):
                 self.s.folder, "only me" if self.s.only_me else "me and the others",
                 self.s.microphone_name or "default", self.s.speakers_name or "all"))
             self.show_state()
-
-    def remember_place(self, x, y):
-        self.s.x, self.s.y = x, y
-        QTimer.singleShot(500, self.s.save)
 
     # ------------------------------------------------------------ recording
     def toggle(self):
@@ -709,8 +704,10 @@ class App(QObject):
             self.show_state()
 
     def show_panel(self):
+        """Always by the tray, as a notification is: where it was left could be the middle of
+        the screen. Dragged, it stays there until hidden."""
         if not self.panel.isVisible():
-            self.panel.show_at(self.s.x, self.s.y)
+            self.panel.show_near_tray()
 
     # ------------------------------------------------------------ transcribing
     def notice_tx(self, wav):

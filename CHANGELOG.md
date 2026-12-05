@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.3 - 2026-12-05
+
+- Panel: opens by the tray each time, not where it was last left, which could be the middle
+  of the screen.
+- Panel: other windows may cover it while it waits; it stays on top only while it asks or
+  records.
+- Panel: the title line is a shade off the rest, as a title bar is.
+
 ## 0.17.2 - 2026-12-05
 
 - Panel: Local Recorder on a line of its own at the top, with Hide beside it; without a title

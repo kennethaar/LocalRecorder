@@ -766,6 +766,38 @@ def test_panel_without_title_bar_shows_the_app_name_above_with_hide_beside_it():
     p.close()
 
 
+def test_panel_title_line_has_its_own_shade():
+    from localrecorder.windows import APP_NAME
+    from PySide6.QtWidgets import QLabel
+    app = _app()
+    p, _ = _panel()
+    p.show_at(100, 100)
+    app.processEvents()
+    img = p.grab().toImage()
+    title = next(w for w in p.findChildren(QLabel) if w.text() == APP_NAME)
+    y_title = title.mapTo(p, title.rect().center()).y()
+    y_row = p.button.mapTo(p, p.button.rect().bottomLeft()).y() + 3
+    assert img.pixelColor(p.width() - 60, y_title) != img.pixelColor(p.width() - 60, y_row)
+    p.close()
+
+
+def test_panel_stays_on_top_only_while_asking_or_recording():
+    """Idle, other windows go over it (2026-12-05); asking and recording are always in view."""
+    from PySide6.QtCore import Qt
+    from localrecorder import states
+    on_top = lambda p: bool(p.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+    p, _ = _panel()
+    p.show_lines(states.panel_lines("Ready"))
+    assert not on_top(p)
+    p.show_lines(states.ask_lines(1, "Teams"))
+    assert on_top(p)
+    p.show_lines(states.panel_lines("Ready"))
+    assert not on_top(p)
+    p.set_recording(True)
+    p.show_lines(states.recording_lines("00:00:05", ""))
+    assert on_top(p)
+
+
 def test_hidden_says_where_the_app_went():
     from localrecorder.windows import Hidden
     _app()
@@ -788,6 +820,22 @@ def test_recording_window_opens_by_the_tray_wherever_the_panel_was():
     f = w.frameGeometry()
     assert _inside(w)
     assert screen.right() - f.right() < 40 and screen.bottom() - f.bottom() < 40, f.getRect()
+
+
+def test_panel_opens_by_the_tray_wherever_it_was_left():
+    """It opened where it was last dragged, the middle of the screen (2026-12-05)."""
+    from types import SimpleNamespace
+    from PySide6.QtGui import QGuiApplication
+    from localrecorder.app import App
+    app = _app()
+    screen = QGuiApplication.primaryScreen().availableGeometry()
+    p, _ = _panel()
+    fake = SimpleNamespace(panel=p, s=SimpleNamespace(x=screen.center().x(), y=screen.center().y()))
+    App.show_panel(fake)
+    app.processEvents()
+    f = p.frameGeometry()
+    assert screen.right() - f.right() < 40 and screen.bottom() - f.bottom() < 40, f.getRect()
+    p.close()
 
 
 def test_todos_are_ticks_under_the_timeline_that_say_what_and_play_it():

@@ -341,18 +341,23 @@ class Panel(Floating):
         row.addSpacing(12)
         for w in (self.bookmark, self.second, self.button, self.no, self.more):
             row.addWidget(w)
+        self.title = None
         if self.frameless:
-            # No title bar, so a title line of its own, with Hide on it (Panel C, 2026-12-05).
-            # As high as Hide, so the panel keeps its size when Hide goes while recording.
+            # No title bar, so a title line of its own, with Hide on it (Panel C, 2026-12-05),
+            # shaded across the whole width as a title bar is (paintEvent). As high as Hide, so
+            # the panel keeps its size when Hide goes while recording.
+            self.box.setContentsMargins(0, 0, 0, 0)
+            self.box.setSpacing(0)
             title = QHBoxLayout()
+            title.setContentsMargins(12, 2, 4, 2)
             title.addWidget(_label(APP_NAME, quiet=True, wrap=False))
             title.addStretch(1)
             title.addWidget(self.hide_button)
-            holder = QWidget()
-            holder.setLayout(title)
-            title.setContentsMargins(0, 0, 0, 0)
-            holder.setMinimumHeight(self.hide_button.sizeHint().height())
-            self.box.addWidget(holder)
+            self.title = QWidget()
+            self.title.setLayout(title)
+            self.title.setMinimumHeight(self.hide_button.sizeHint().height() + 4)
+            self.box.addWidget(self.title)
+            row.setContentsMargins(12, 8, 10, 8)
         else:
             row.addWidget(self.hide_button)
         self.box.addLayout(row)
@@ -380,8 +385,19 @@ class Panel(Floating):
                                   "record" if v.primary.endswith("Record") else "stop"))
         self.no.setVisible(v.cancel)
         self.hide_button.setVisible(self.frameless and not self.on)   # never hidden while recording
+        self._on_top(self.on or v.cancel)
         self._tips()
         self.fit()
+
+    def _on_top(self, want):
+        """Over other windows only while it asks or records; idle, they may cover it, and the
+        tray brings it back. Qt hides a window whose flags change, so it is shown again."""
+        if bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) == want:
+            return
+        shown = self.isVisible()
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, want)
+        if shown:
+            self.show()
 
     def set_lines(self, status, hint=""):
         """A message in the panel: Discarding..., Discarded, or what needs the user."""
@@ -445,6 +461,9 @@ class Panel(Floating):
         super().paintEvent(e)
         if self.frameless:   # no title bar: a thin edge, so it does not melt into what is behind
             p = QPainter(self)
+            bg = self.palette().window().color()   # the title line: a shade off, as a title bar
+            shade = bg.lighter(160) if bg.lightness() < 128 else bg.darker(108)
+            p.fillRect(0, 0, self.width(), self.title.geometry().bottom() + 1, shade)
             p.setPen(self.palette().mid().color())
             p.drawRect(self.rect().adjusted(0, 0, -1, -1))
             p.end()

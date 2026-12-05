@@ -427,6 +427,11 @@ selected and right-click Highlight (B), only after recording; a ✓ row under th
 - **Uninstall moved into Settings (B)**, its own last section, hidden while recording.
 - **The recording window opens by the tray (0.16.5)**, not where the panel was: that could be the
   middle of the screen.
+- **The panel opens by the tray too, and is on top only while it asks or records (0.17.3).**
+  Its remembered place put it mid-screen, and idle it sat over every window. Idle, it is
+  information, not a call to act: others may cover it and the tray brings it back. Asking and
+  recording keep it in view (section 2's on-top need is for those). Without a title bar, its
+  title line is shaded like one.
 
 ## Similar projects (researched 2026-12-02)
 
