@@ -73,9 +73,8 @@ def test_a_call_must_be_seen_twice_to_start_and_gone_twice_to_end():
 
 
 def test_panel_words_for_a_call():
-    """The status line takes the meters' place; Discard takes Bookmark's."""
-    v = states.recording_lines("00:00:04", "Started", app="Chrome")
-    assert (v.hint, v.primary, v.second, v.bookmark) == ("Started for the call in Chrome", "Stop", "Discard", False)
+    """A call asks first; once recording, the status line takes the meters' place."""
+    assert states.ask_lines(1, "Chrome").status == "Call in Chrome"
     v = states.recording_lines("00:42:10", "Ending", ends_in=58)
     assert (v.hint, v.primary, v.second, v.bookmark) == ("The call ended. Stops in 0:58", "Stop now", "Keep going", False)
     v = states.recording_lines("00:42:10", "Ended")
@@ -92,14 +91,3 @@ def test_start_with_the_computer_on_linux(tmp_path, monkeypatch):
     assert "Exec=/opt/lr/localrecorder\n" in f.read_text() and detect.autostart_on()
     detect.set_autostart(False)
     assert not f.exists() and not detect.autostart_on()
-
-
-def test_discard_moves_to_the_trash_not_away(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    (tmp_path / "data").mkdir()      # as ~/.local/share always is
-    wav = tmp_path / "2026-12-02 093000 - Call in Chrome - ABCDEF12.wav"
-    wav.write_bytes(b"audio")
-    assert detect.discard(wav)
-    assert not wav.exists()
-    if sys.platform.startswith("linux"):   # Windows: the Recycle Bin, which a test cannot look in
-        assert any(p.read_bytes() == b"audio" for p in (tmp_path / "data").rglob("*.wav"))

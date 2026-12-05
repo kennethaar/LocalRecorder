@@ -2,15 +2,15 @@
 # the app's libraries. Help starts with slide 1, the why. "1t|" is the title of slide 1,
 # "1|" a line of it. End on a line, not a title: the launchers count the slides by the last
 # row. Lines at most 52 characters.
-1t|YOUR CALLS NEVER LEAVE THIS PC
-1|Be in the meeting, not in your notes. You get a
-1|summary, your to-dos, what you wait for and your
-1|bookmarks, all made here: no cloud, no account,
-1|even offline. The whole transcript too.
-2t|IT STARTS BY ITSELF
-2|Join a call in Teams, Zoom, Meet or any other app,
-2|and it records. The panel shows it. Discard if you
-2|did not want it. Ctrl+Alt+R starts and stops.
+1t|YOUR CALLS, SUMMARIZED AND WRITTEN DOWN
+1|On your PC only. Be in the meeting, not in your
+1|notes: a summary, your to-dos, what you wait for
+1|and your bookmarks. No cloud, no account. The
+1|whole transcript too.
+2t|TELL OTHERS, THEN RECORD
+2|Join a call in Teams, Zoom, Meet or any other app.
+2|Click Tell others and paste the notice in the chat.
+2|Once they agree, click They agreed: Record.
 3t|THEN IT WRITES FOR YOU
 3|After the call: a summary, your to-dos, what you
 3|wait for, and the transcript.
@@ -21,5 +21,6 @@
 4|that mean the same.
 5t|ASK FIRST
 5|Recording a call without telling the others is
-5|against the law in many places.
-5|Copy notice copies a notice for the chat.
+5|against the law in many places. Nothing records
+5|until you click They agreed. Copy notice copies
+5|the notice again.

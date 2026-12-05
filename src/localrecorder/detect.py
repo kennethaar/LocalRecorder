@@ -9,7 +9,7 @@ Windows: Windows lists the apps using the microphone now (CapabilityAccessManage
 LastUsedTimeStop = 0). It does not say who plays, so a call is a known call app using the
 microphone. This is the Windows MeetingRecorder's Teams check, widened to other call apps.
 
-Also here: Start with the computer, and Discard (to the Trash)."""
+Also here: Start with the computer."""
 import json
 import os
 import re
@@ -182,15 +182,3 @@ def set_autostart(on: bool) -> None:
     elif f.exists():
         f.unlink()
 
-
-# ------------------------------------------------------------------ discard
-def discard(wav) -> bool:
-    """Moves a recording to the Trash (Recycle Bin on Windows), where it can be got back. False,
-    and the file kept, when that fails. The only way this app ever removes a recording."""
-    from PySide6.QtCore import QFile
-    wav = Path(wav)
-    if not wav.exists():
-        return False
-    ok = QFile.moveToTrash(str(wav))
-    ok = ok[0] if isinstance(ok, tuple) else ok
-    return bool(ok) and not wav.exists()

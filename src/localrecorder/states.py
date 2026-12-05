@@ -10,19 +10,35 @@ WARN_BEFORE_MIN = 30
 @dataclass
 class Lines:
     """The panel, one row (Panel C, 2026-12-05): status (the time while recording), hint (a
-    line in the meters' place; none: the meters), the buttons, and whether Bookmark shows. The
-    shortcuts are the buttons' tooltips, not words on the panel. Telling the others is the
-    banner under the row, not a button in it."""
+    line in the meters' place; none: the meters), the buttons, whether Bookmark shows, and
+    cancel: the × that says no while it asks first. The shortcuts are the buttons' tooltips,
+    not words on the panel."""
     status: str
     hint: str = ""
     primary: str = "Record"
     second: str = ""
     bookmark: bool = False
+    cancel: bool = False
+
+
+# Before every recording (B, 2026-12-05): nothing records until the others agreed.
+TELL_OTHERS = "Tell others"
+PASTE_IT = "Paste it in the chat."
+AGREED = "They agreed: Record"
+
+
+def ask_lines(step: int, app: str = "") -> Lines:
+    """step 1: Tell others (copies the notice); step 2: They agreed: Record. app: the call's app,
+    when a call started; "" when Record was clicked."""
+    status = "Call in %s" % app if app else "Not recording"
+    if step == 1:
+        return Lines(status, "", TELL_OTHERS, cancel=True)
+    return Lines(status, PASTE_IT, AGREED, cancel=True)
 
 
 def panel_lines(state: str) -> Lines:
-    if state == "Ready":
-        return Lines("Not recording")
+    if state == "Ready":   # two clicks record: Tell others, then They agreed: Record (A, 2026-12-05)
+        return Lines("Not recording", "", TELL_OTHERS)
     if state == "Starting":
         return Lines("Starting...", "", "Stop")
     if state == "Saving":
@@ -31,13 +47,10 @@ def panel_lines(state: str) -> Lines:
 
 
 def recording_lines(elapsed: str, phase: str, stop_at: int = LIMIT_MIN, app: str = "", ends_in: int = 0) -> Lines:
-    """phase: "" normally; "Started" when it started for a call (Discard in Bookmark's place);
-    "Ending" when that call ended and it stops by itself in ends_in seconds; "Ended" when a call
+    """phase: "" normally; "Ending" when that call ended and it stops by itself in ends_in seconds; "Ended" when a call
     ended during a recording started by hand; "Limit" half an hour before the time limit;
     "Next" when a full file goes on in a new part; "Again" when a part stopped early during a
     call and a new one started."""
-    if phase == "Started":
-        return Lines(elapsed, "Started for the call in %s" % app if app else "Started for the call", "Stop", "Discard")
     if phase == "Ending":
         return Lines(elapsed, "The call ended. Stops in %d:%02d" % (ends_in // 60, ends_in % 60), "Stop now", "Keep going")
     if phase == "Ended":
@@ -51,8 +64,6 @@ def recording_lines(elapsed: str, phase: str, stop_at: int = LIMIT_MIN, app: str
     return Lines(elapsed, "", "Stop", "", True)
 
 
-# The banner under the panel's row, on every recording until Copy notice or its × (2026-12-05).
-ANNOUNCE_BANNER = "Tell others you're recording."
 COPY_NOTICE = "Copy notice"
 
 
@@ -259,12 +270,13 @@ def help_html(version: str, shortcut: str) -> str:
     """The Help window: why (the first slide), then how, one row each. shortcut: "" where there
     is none (then Ctrl+Alt+M is not offered either)."""
     title, body = slides()[0]
-    record = "<b>%s</b> starts and stops." % shortcut if shortcut else "Or click <b>Record</b>."
+    record = "<b>%s</b> starts and stops." % shortcut if shortcut else "Or click <b>Tell others</b> on the panel."
     mark = " (%s)" % "Ctrl+Alt+M" if shortcut else ""
-    rows = (("Record", "Join a call: it starts by itself. " + record),
+    rows = (("Record", "Join a call. <b>Tell others</b> copies a notice for the chat; once they agree, "
+                       "<b>They agreed: Record</b>. " + record),
             ("Read", "The summary opens when it is ready. Click a line to hear it."),
             ("Find", "<b>Bookmark</b>%s keeps a moment. <b>Search</b> finds words in every call." % mark),
-            ("Ask first", "<b>Copy notice</b>, on the banner or in the menu, copies a short notice for the meeting chat."))
+            ("Ask first", "Nothing records until they agree. <b>Copy notice</b> in the menu copies the notice again."))
     return ("<b>Local Recorder %s</b><p><b>%s.</b><br>%s</p><table cellspacing='4'>%s</table>"
             % (version, title[0] + title[1:].lower().replace(" pc", " PC"), " ".join(body),
                "".join("<tr><td><b>%s</b>&nbsp;&nbsp;</td><td>%s</td></tr>" % r for r in rows)))

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.16.1 - 2026-12-05
+
+- Panel: two clicks record. The button is Tell others when not recording; it copies the notice,
+  then They agreed: Record starts. Record as a first step is gone.
+- Recording: a Stop soon after They agreed: Record saved nothing, as the recorder took up to 13 s
+  to start. It now loads while the panel asks, and starts at once.
+- Menu: Start recording keeps its name while the panel asks, as before 0.16.0.
+- README: a new opening on what you get, all made on your PC; How to use starts with telling
+  the others, and one picture shows both steps of asking first.
+
+## 0.16.0 - 2026-12-05
+
+- Ask first: nothing records until you say the others agreed. When a call starts, or you
+  press Record, the panel shows Tell others (it copies the notice), then They agreed: Record;
+  × records nothing.
+- Panel: the banner shown during a recording and Discard are gone; the yes comes first now.
+- Words: "Your calls, summarized and written down. On your PC only." opens the README, the
+  first slide, Help and the welcome window.
+- Settings: "Ask to record when a call starts", since a call now asks instead of recording.
+- Tests: the Linux launcher test reads the first slide's title from the slides file; it still
+  looked for the old title and failed on Linux.
+
 ## 0.15.1 - 2026-12-05
 
 - Exit: the app closes at once, also while it readies a transcript for search by meaning (it

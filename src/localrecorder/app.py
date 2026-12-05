@@ -48,11 +48,13 @@ class App(QObject):
         self.state = "Ready"
         self.phase = ""
         # Calls: what the check sees, the app in the call, whether this recording started for it,
-        # Discard clicked, when it stops by itself after the call ended, and the next part's phase.
+        # when it stops by itself after the call ended, and the next part's phase.
         self.call = detect.CallWatch()
         self.call_app = ""
         self.for_call = False
-        self.discarding = False
+        # Asking first (B, 2026-12-05): step 1 Tell others, step 2 They agreed: Record; the call's app.
+        self.ask_step = 0
+        self.ask_app = ""
         self.ends_at = 0.0
         self.next_phase = ""
         self.rec_path = None        # the .partial.wav being made
@@ -64,6 +66,7 @@ class App(QObject):
         self.for_call_kept = False
         self.closing = False
         self.cap = None
+        self.spare, self.spare_args = None, []   # the capture helper started ahead, while asking
         self.cap_final = False
         self.levels = (0, 0)
         # Transcribing
@@ -91,7 +94,6 @@ class App(QObject):
         self.an = None              # Write it with local AI, from Settings: the note in one language
         self.an_lang = ""
         self.settings_dialog = None
-        self.part_told = False      # the banner answered (Copy notice or its ×): kept for the session's next part
         self.shrinking = None       # the helper turning a transcribed WAV into an M4A
         self.shrink_wav = ""
         self.shrink_failed = set()  # tried again only at the next start
@@ -108,10 +110,10 @@ class App(QObject):
         self.panel = Panel(menu=self.menu, in_taskbar=not self.has_tray)
         self.panel.action.connect(self.toggle)
         self.panel.other.connect(self.second_button)
-        self.panel.tell.connect(self.tell_others)
+        self.panel.cancel.connect(self.cancel_ask)
         self.panel.mark.connect(self.mark)
         self.marks, self.part_start = [], 0.0   # this part's marks, in seconds from its start
-        self.panel.can_close = lambda: self.state not in ("Recording", "Starting", "Saving")
+        self.panel.can_close = lambda: self.state not in ("Recording", "Starting", "Saving")   # Asking: closing says no
         self.panel.moved.connect(self.remember_place)
         self.hidden = Hidden()
         self.panel.closed.connect(self.panel_hidden)
@@ -242,8 +244,81 @@ class App(QObject):
             self.stop()
         elif self.state == "Saving":
             self.show_panel()
-        else:
-            self.start()
+        elif self.state == "Asking":
+            self.ask_next()
+        else:   # Tell others, or the shortcut: copies the notice; They agreed: Record is next
+            self.tell_others()
+            self.ask(step=2)
+
+    def ask(self, app="", step=1):
+        """Before every recording, by hand or for a call: nothing records until the user says
+        the others agreed. app: the call's app; "" for Tell others or the shortcut. step 2: the
+        notice is copied already. The capture helper starts loading meanwhile."""
+        self.state, self.ask_step, self.ask_app = "Asking", step, app
+        say("Asking first%s" % (" for the call in " + app if app else ""))
+        self.ready_capture()
+        self.show_state()
+        self.show_panel()
+
+    def ask_next(self):
+        """Tell others copies the notice; They agreed: Record starts the recording."""
+        if self.state != "Asking":
+            return
+        if self.ask_step == 1:
+            self.tell_others()
+            self.ask_step = 2
+            self.show_state()
+            return
+        app = self.ask_app
+        say("They agreed: record")
+        self.state = "Ready"
+        self.start(title="Call in " + app if app else "")
+        if app and self.state == "Starting":
+            self.for_call = True   # stops by itself a minute after the call ends
+            self.show_state()
+
+    def cancel_ask(self):
+        """× (or closing the panel) while asking: nothing is recorded."""
+        if self.state != "Asking":
+            return
+        say("Not recorded: the user said no")
+        self.state, self.ask_step, self.ask_app = "Ready", 0, ""
+        self.drop_ready_capture()
+        self.show_state()
+
+    def capture_args(self):
+        args = []
+        if self.s.microphone:
+            args += ["--mic", self.s.microphone]
+        if self.s.speakers:
+            args += ["--speakers", self.s.speakers]
+        if self.s.only_me:
+            args.append("--only-me")
+        elif self.call.active:   # Others: only the call app, where it can be singled out
+            args += ["--app", self.call.active]
+        return args
+
+    def ready_capture(self):
+        """Starts the capture helper while the app asks first: loading it takes seconds on some
+        PCs, and Stop pressed before it runs saved nothing (0.16.0). It opens no device and
+        writes nothing until start() says go."""
+        if self.spare is not None and self.spare.state() != QProcess.ProcessState.NotRunning:
+            return
+        self.drop_ready_capture()
+        self.spare_args = self.capture_args()
+        self.spare = QProcess(self)
+        self.spare.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
+        self.spare.start(child_python()[0], child_python()[1:] + ["localrecorder.capture", "--ready"] + self.spare_args)
+
+    def drop_ready_capture(self):
+        spare, self.spare = self.spare, None
+        if spare is not None:
+            if spare.state() != QProcess.ProcessState.NotRunning:
+                spare.write(b"quit\n")
+                spare.closeWriteChannel()   # it ends by itself; nothing was opened
+            spare.finished.connect(spare.deleteLater)
+            if spare.state() == QProcess.ProcessState.NotRunning:
+                spare.deleteLater()
 
     def start(self, title=""):
         if self.cap is not None:
@@ -269,21 +344,22 @@ class App(QObject):
         self.marks = []
         say("Start recording: %s%s%s%s" % (self.rec_path, ", microphone " + self.s.microphone_name if self.s.microphone else "",
                                            ", speakers " + self.s.speakers_name if self.s.speakers else "", ", only me" if self.s.only_me else ""))
-        args = ["localrecorder.capture", str(self.rec_path)]
-        if self.s.microphone:
-            args += ["--mic", self.s.microphone]
-        if self.s.speakers:
-            args += ["--speakers", self.s.speakers]
-        if self.s.only_me:
-            args.append("--only-me")
-        elif self.call.active:   # Others: only the call app, where it can be singled out
-            args += ["--app", self.call.active]
-        self.cap = QProcess(self)
+        args = self.capture_args()
+        spare, self.spare = self.spare, None
+        if spare is not None and spare.state() != QProcess.ProcessState.NotRunning and self.spare_args == args:
+            self.cap = spare   # loaded while asking: told where, it records at once
+        else:
+            self.spare = spare
+            self.drop_ready_capture()
+            self.cap = QProcess(self)
+            self.cap.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
         self.cap_final = False
-        self.cap.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
         self.cap.readyReadStandardOutput.connect(self.capture_output)
         self.cap.finished.connect(self.capture_finished)
-        self.cap.start(child_python()[0], child_python()[1:] + args)
+        if self.cap is spare:
+            self.cap.write(("go %s\n" % self.rec_path).encode("utf-8"))
+        else:
+            self.cap.start(child_python()[0], child_python()[1:] + ["localrecorder.capture", str(self.rec_path)] + args)
         self.state = "Starting"
         self.panel.set_recording(True, self.s.only_me)
         self.panel.set_note_tip(announce.current(system_language()))
@@ -300,13 +376,8 @@ class App(QObject):
         self.show_state()
 
     def second_button(self):
-        """The panel's second button: Discard, or Keep going."""
-        if self.phase == "Started":
-            say("Discard clicked")
-            self.discarding = True
-            self.stop()
-            self.panel.set_lines("Discarding...", "")
-        elif self.phase == "Ending":
+        """The panel's second button: Keep going."""
+        if self.phase == "Ending":
             self.phase = ""
             self.for_call = False   # from now on it stops when you say
             say("Keep going after the call ended")
@@ -365,8 +436,6 @@ class App(QObject):
         if self.continuing and self.state == "Ready":
             self.start()
             if self.state == "Starting":
-                if self.part_told:   # the same session: answered already
-                    self.panel.close_banner()
                 self.phase = self.next_phase or "Next"
                 self.for_call = self.next_phase == "Again" or self.for_call_kept
             self.continuing = False
@@ -376,17 +445,7 @@ class App(QObject):
 
     def saved(self, path, kind, note, full):
         minutes = (time.monotonic() - self.session_start) / 60 if self.session_start else 0
-        by_itself = self.state == "Recording"   # Stop and Discard go through Saving
-        if self.discarding:
-            self.discarding = False
-            if detect.discard(path):
-                say("Discarded: %s is in the Trash" % path)
-                self.state, self.phase, self.for_call, self.pending_title = "Ready", "", False, ""
-                self.panel.set_recording(False)
-                self.show_state()
-                self.panel.set_lines("Discarded", "It is in the Trash, if you want it back.")
-                return
-            say("Could not move %s to the Trash: kept" % path)
+        by_itself = self.state == "Recording"   # Stop goes through Saving
         nxt = full and kind == "Saved" and minutes < self.stop_at
         # A part that stopped early while the call is still on: go on in a new part at once.
         again = kind == "Incomplete" and by_itself and bool(self.call.active)
@@ -408,7 +467,6 @@ class App(QObject):
         self.s.save()
         self.state = "Ready"
         self.phase = ""
-        self.part_told = self.panel.asked
         self.panel.set_recording(False)
         self.show_state()
         x, y = self.panel.x(), self.panel.y()
@@ -451,8 +509,6 @@ class App(QObject):
     def tell_others(self):
         lang = announce.suggested(system_language())
         QGuiApplication.clipboard().setText(announce.note(lang))
-        if self.state in ("Recording", "Starting"):
-            self.panel.close_banner()   # from the menu: that answers the banner too
         say("Copy notice: copied (%s)" % lang)
 
     def rename(self, wav):
@@ -535,7 +591,9 @@ class App(QObject):
             QDesktopServices.openUrl(QUrl(update.PAGE))
 
     def panel_hidden(self):
-        """Hide on the panel: each time, a note by the clock says where the app went."""
+        """Hide on the panel: each time, a note by the clock says where the app went. While
+        asking first, hiding it says no."""
+        self.cancel_ask()
         if self.has_tray:
             self.hidden.show_near_tray()
 
@@ -591,7 +649,11 @@ class App(QObject):
             self.start_notes(self.nt_waiting.pop(0))
 
     def show_state(self):
-        if self.state == "Recording":
+        if self.state == "Asking":
+            v = states.ask_lines(self.ask_step, self.ask_app)
+            self.panel.set_note_tip(announce.current(system_language()))
+            self.tray.setIcon(self.icons["idle"])
+        elif self.state == "Recording":
             el = states.elapsed_text(time.monotonic() - (self.session_start or time.monotonic()))
             v = states.recording_lines(el, self.phase, self.stop_at, self.call_app,
                                        max(0, round(self.ends_at - time.monotonic())))
@@ -608,8 +670,9 @@ class App(QObject):
 
     # ------------------------------------------------------------ calls
     def detect_call(self):
-        """Every 2 s. A call starting records at once, in view on the panel, with Discard. When
-        it ends, a recording started for it stops by itself a minute later unless Keep going."""
+        """Every 2 s. A call starting asks first, on the panel: Tell others, then They agreed:
+        Record. When it ends, a question not answered goes away, and a recording started for it
+        stops by itself a minute later unless Keep going."""
         if not self.s.detect or not detect.available():
             return
         mine = {os.getpid()} | ({self.cap.processId()} if self.cap is not None else set())
@@ -622,13 +685,13 @@ class App(QObject):
         if kind == "started":
             self.call_app = app
             if self.state == "Ready":
-                self.start(title="Call in " + app)
-                if self.state == "Starting":
-                    self.phase, self.for_call = "Started", True
-                    self.show_state()
+                self.ask(app)
             elif recording and self.phase == "Ending":
                 self.phase = ""   # back in the call: no stop
                 self.show_state()
+        elif self.state == "Asking" and self.ask_app:
+            self.cancel_ask()   # the call ended before they agreed
+            self.panel.hide()
         elif recording:
             if self.for_call:
                 self.phase, self.ends_at = "Ending", time.monotonic() + 60
@@ -1131,7 +1194,7 @@ class App(QObject):
         m.addAction("Stop recording" if recording else "Start recording", self.toggle)
         if recording:   # the name is given when it is saved
             m.addAction("Rename recording...", lambda: self.rename(None))
-        m.addAction(states.COPY_NOTICE, self.tell_others)   # again after the banner, or before a call
+        m.addAction(states.COPY_NOTICE, self.tell_others)   # again, while recording or before a call
         m.addAction("Search...", self.open_search)
         rec = m.addMenu("Recordings")
         for p in naming.recent_recordings(Path(self.s.folder)):
@@ -1175,6 +1238,7 @@ class App(QObject):
         self.exit_now()
 
     def exit_now(self):
+        self.drop_ready_capture()
         self.stop_notes()
         for win in list(self.players.values()):
             win.close()     # stops playing

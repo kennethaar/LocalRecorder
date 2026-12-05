@@ -191,12 +191,12 @@ def test_the_menu_offers_copy_notice_while_recording_and_before(tmp_path):
         assert told == [1]
 
 
-def test_welcome_says_first_that_nothing_leaves_this_pc_and_the_summary_before_the_transcript():
+def test_welcome_starts_with_what_it_does_and_that_it_stays_on_this_pc():
     from localrecorder.windows import Welcome
     _app()
-    first = _texts(Welcome("Ctrl+Alt+R"))[0]
-    assert first.index("this PC") < first.index("summary") < first.index("to-dos")
-    assert "transcript" not in first or first.index("to-dos") < first.index("transcript")
+    texts = _texts(Welcome("Ctrl+Alt+R"))
+    assert texts[0].startswith("Your calls, summarized and written down. On your PC only.")
+    assert not any("Others are not told" in t for t in texts)
 
 
 def test_settings_offers_change_only_where_the_keys_can_be_changed(monkeypatch):
@@ -282,65 +282,84 @@ def _show(p, v):
     return [t for t in _texts(p) if t]
 
 
-def test_the_panel_offers_record_when_not_recording():
+def test_the_panel_offers_tell_others_when_not_recording():
     from localrecorder import states
     p, _ = _panel()
     texts = _show(p, states.panel_lines("Ready"))
-    assert "Not recording" in texts and "Record" in texts
-    assert not any(t in texts for t in ("Stop", "Bookmark"))
+    assert "Not recording" in texts and "Tell others" in texts
+    assert not any(t in texts for t in ("Stop", "Bookmark", "Record", "×"))
 
 
 def test_the_panel_while_recording_has_meters_bookmark_and_stop():
     from localrecorder import states
     p, _ = _panel()
     p.set_recording(True)
-    p.close_banner()
     texts = _show(p, states.recording_lines("00:23:41", ""))
     assert [t for t in texts if t] == ["00:23:41", "Others", "Me", "Bookmark", "Stop", "⋯"]
     p.set_marks(1)
     assert "Bookmark \u00b7 1" in _texts(p)
 
 
-def test_started_for_a_call_the_status_line_takes_the_meters_place_and_discard_bookmarks():
+def test_before_recording_the_panel_asks_to_tell_others_with_an_x():
     from localrecorder import states
     p, _ = _panel()
-    p.set_recording(True)
-    texts = _show(p, states.recording_lines("00:00:12", "Started", app="Teams"))
-    assert "Started for the call in Teams" in texts and "Discard" in texts
-    assert "Others" not in texts and not any(t.startswith("Bookmark") for t in texts)
+    texts = _show(p, states.ask_lines(1, "Teams"))
+    assert "Call in Teams" in texts and "Tell others" in texts and "×" in texts
+    assert not any(t in texts for t in ("Others", "Me", "Stop", "Record")) and not any(t.startswith("Bookmark") for t in texts)
+    texts = _show(p, states.ask_lines(2, "Teams"))
+    assert "Paste it in the chat." in texts and "They agreed: Record" in texts and "×" in texts
+    no = []
+    p.cancel.connect(lambda: no.append(1))
+    _button(p, "×").click()
+    assert no == [1]
 
 
-def test_every_recording_starts_with_a_banner_to_tell_the_others():
+def test_a_recording_has_no_banner_and_no_x():
+    """They agreed before it started: nothing left to ask while it records."""
     from localrecorder import states
     p, _ = _panel()
-    assert states.ANNOUNCE_BANNER not in _show(p, states.panel_lines("Ready"))
     p.set_recording(True)
     texts = _show(p, states.recording_lines("00:00:05", ""))
-    assert states.ANNOUNCE_BANNER in texts and "Copy notice" in texts and "×" in texts
-    assert "Not now" not in texts and "Announce recording" not in texts
+    assert "×" not in texts and "Copy notice" not in texts and not any("Tell others" in t for t in texts)
 
 
-def test_copy_notice_copies_and_closes_the_banner():
-    from localrecorder import states
-    p, _ = _panel()
-    p.set_recording(True)
-    _show(p, states.recording_lines("00:00:05", ""))
-    told = []
-    p.tell.connect(lambda: told.append(1))
-    _button(p, "Copy notice").click()
-    assert told == [1] and states.ANNOUNCE_BANNER not in _texts(p)
+def _asker():
+    """The controller's ask-first steps, on a stand-in: what started and what was copied."""
+    from types import SimpleNamespace
+    from localrecorder.app import App
+    started, copied = [], []
+    f = SimpleNamespace(state="Ready", ask_step=0, ask_app="", for_call=False)
+    f.start = lambda title="": (started.append(title), setattr(f, "state", "Starting"))
+    f.tell_others = lambda: copied.append(1)
+    f.show_state = f.show_panel = f.stop = f.ready_capture = f.drop_ready_capture = lambda: None
+    for name in ("toggle", "ask", "ask_next", "cancel_ask"):
+        setattr(f, name, getattr(App, name).__get__(f))
+    return f, started, copied
 
 
-def test_the_x_closes_the_banner_and_the_next_recording_asks_again():
-    from localrecorder import states
-    p, _ = _panel()
-    p.set_recording(True)
-    _show(p, states.recording_lines("00:00:05", ""))
-    _button(p, "×").click()
-    assert states.ANNOUNCE_BANNER not in _texts(p)
-    p.set_recording(False)
-    p.set_recording(True)
-    assert states.ANNOUNCE_BANNER in _texts(p)
+def test_two_clicks_record_tell_others_then_they_agreed():
+    f, started, copied = _asker()
+    f.toggle()                       # Tell others, or Ctrl+Alt+R
+    assert f.state == "Asking" and copied == [1] and started == []
+    f.toggle()                       # They agreed: Record
+    assert started == [""] and f.state == "Starting"
+
+
+def test_a_call_asks_first_and_its_recording_is_for_the_call():
+    f, started, _ = _asker()
+    f.ask("Teams")
+    assert started == []
+    f.ask_next()
+    f.ask_next()
+    assert started == ["Call in Teams"] and f.for_call
+
+
+def test_the_x_records_nothing():
+    f, started, _ = _asker()
+    f.ask("Teams")
+    f.ask_next()
+    f.cancel_ask()
+    assert f.state == "Ready" and started == []
 
 
 def test_settings_changes_the_announcement_in_each_language(monkeypatch):
@@ -391,7 +410,8 @@ def test_the_shortcuts_are_tooltips_on_their_buttons():
     from localrecorder import states
     p, _ = _panel()
     p.set_keys("Ctrl+Alt+R", "Ctrl+Alt+M")
-    assert _button(p, "Record").toolTip() == "Ctrl+Alt+R"
+    _show(p, states.panel_lines("Ready"))
+    assert _button(p, "Tell others").toolTip() == "Ctrl+Alt+R"
     p.set_recording(True)
     _show(p, states.recording_lines("00:01:00", ""))
     assert _button(p, "Stop").toolTip() == "Ctrl+Alt+R"

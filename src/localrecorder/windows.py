@@ -209,13 +209,13 @@ def _more_button(tip):
 
 
 class Panel(Floating):
-    """One slim row (Panel C, 2026-12-05). Not recording: Record. Recording: the time, a meter
-    for each side (or a status line in their place), Bookmark and Stop, and under the row a
-    banner, Tell others you're recording, with Copy notice and ×. The \u22ef button holds the app's menu (the tray's), so it is there with or without a tray.
-    The shortcuts are the buttons' tooltips."""
+    """One slim row (Panel C, 2026-12-05). Not recording: Record. Before recording: Tell others,
+    then They agreed: Record, each with × to say no. Recording: the time, a meter for each side
+    (or a status line in their place), Bookmark and Stop. The \u22ef button holds the app's menu
+    (the tray's), so it is there with or without a tray. The shortcuts are the buttons' tooltips."""
     action = Signal()
     other = Signal()
-    tell = Signal()
+    cancel = Signal()
     mark = Signal()
 
     def __init__(self, menu=None, in_taskbar=False):
@@ -259,9 +259,14 @@ class Panel(Floating):
         self.bookmark.clicked.connect(self.mark.emit)
         self.second = QPushButton("")
         self.second.clicked.connect(self.other.emit)
-        self.button = QPushButton("Record")
+        self.button = QPushButton(_states().TELL_OTHERS)
         self.button.setDefault(True)
         self.button.clicked.connect(self.action.emit)
+        self.no = QToolButton()
+        self.no.setText("×")
+        self.no.setAutoRaise(True)
+        self.no.setToolTip("Don't record")
+        self.no.clicked.connect(self.cancel.emit)
         self.more = _more_button("Search, recordings, settings, help")
         if menu is not None:
             self.more.setMenu(menu)
@@ -278,29 +283,9 @@ class Panel(Floating):
             row.addWidget(w)
         row.addStretch(1)
         row.addSpacing(12)
-        for w in (self.bookmark, self.second, self.button, self.more, self.hide_button):
+        for w in (self.bookmark, self.second, self.button, self.no, self.more, self.hide_button):
             row.addWidget(w)
         self.box.addLayout(row)
-        # The banner (2026-12-05): on every recording until Copy notice or its ×.
-        self.banner = QWidget()
-        line = QHBoxLayout(self.banner)
-        line.setContentsMargins(0, 6, 0, 0)
-        line.setSpacing(8)
-        line.addWidget(_label(_states().ANNOUNCE_BANNER, wrap=False))
-        line.addStretch(1)
-        self.copy_note = QPushButton(_states().COPY_NOTICE)
-        self.copy_note.setIcon(_icon("copy"))
-        self.copy_note.clicked.connect(self.tell.emit)
-        self.copy_note.clicked.connect(self.close_banner)
-        self.not_now = QToolButton()
-        self.not_now.setText("×")
-        self.not_now.setAutoRaise(True)
-        self.not_now.setToolTip("Not now")
-        self.not_now.clicked.connect(self.close_banner)
-        line.addWidget(self.copy_note)
-        line.addWidget(self.not_now)
-        self.box.addWidget(self.banner)
-        self.asked = False
         self.on, self.only_me, self.marks = False, False, 0
         self.keys = ("", "")
         self.view = None
@@ -321,7 +306,9 @@ class Panel(Floating):
         self.second.setText(v.second)
         self.second.setVisible(bool(v.second))
         self.button.setText(v.primary)
-        self.button.setIcon(_icon("record" if v.primary == "Record" else "stop"))
+        self.button.setIcon(_icon("copy" if v.primary == _states().TELL_OTHERS else
+                                  "record" if v.primary.endswith("Record") else "stop"))
+        self.no.setVisible(v.cancel)
         self.hide_button.setVisible(self.frameless and not self.on)   # never hidden while recording
         self._tips()
         self.fit()
@@ -342,8 +329,6 @@ class Panel(Floating):
         self.rows["Others"][2].setVisible(only_me)
         self.rows["Others"][0].setToolTip("Not recorded" if only_me else "Your speakers")
         self.rows["Me"][0].setToolTip("Your microphone")
-        self.asked = not on
-        self.banner.setVisible(on)
         if on:
             self.marks = 0
             self.bookmark.setText(_states().bookmark_button(0))
@@ -355,14 +340,10 @@ class Panel(Floating):
         """Others' meter: "your speakers", or "Teams only" when only the call app is recorded."""
         self.rows["Others"][0].setToolTip(what[:1].upper() + what[1:])
 
-    def close_banner(self):
-        self.asked = True
-        self.banner.hide()
-        self.fit()
-
     def set_note_tip(self, text):
-        """Copy notice's tooltip: the notice it copies, in the language suggested."""
-        self.copy_note.setToolTip(text)
+        """Tell others' tooltip: the notice it copies, in the language suggested."""
+        self.note_tip = text
+        self._tips()
 
     def set_marks(self, count):
         self.marks = count
@@ -376,7 +357,8 @@ class Panel(Floating):
             self._tips()
 
     def _tips(self):
-        self.button.setToolTip(self.keys[0])
+        asking = self.view is not None and self.view.primary == _states().TELL_OTHERS and self.view.cancel   # a call asks
+        self.button.setToolTip(getattr(self, "note_tip", "") if asking else self.keys[0])
         self.bookmark.setToolTip(self.keys[1])
 
     def set_levels(self, others, me):
@@ -568,7 +550,7 @@ class SettingsDialog(QDialog):
             lay.addSpacing(12)
             lay.addWidget(_label("Automatic"))
         if detect.available():
-            self.detect = QCheckBox("Record when a call starts")
+            self.detect = QCheckBox("Ask to record when a call starts")
             self.detect.setChecked(s.detect)
             lay.addWidget(self.detect)
             apps = _label("Teams, Zoom, or a call in Chrome or Firefox", quiet=True)
@@ -751,13 +733,13 @@ class Welcome(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
         for w in (
-            _label("%s records your calls on this PC, and nothing is sent anywhere. It writes a summary with your "
-                   "to-dos, and the transcript.%s" % (APP_NAME, " Press %s to start." % shortcut if shortcut else "")),
+            _label("Your calls, summarized and written down. On your PC only.%s"
+                   % (" Press %s to start." % shortcut if shortcut else "")),
             _label("What should it record?", bold=True, size=2),
             _label("Me and the others: the whole call. The transcript shows who said what."),
             _label("Only me: just what you say and promise. Best with a headset."),
-            _label("Muting yourself in the call may not mute the recording. Others are not told that you "
-                   "record, so follow the rules where you work. You can change this in Settings.", quiet=True),
+            _label("Muting yourself in the call may not mute the recording. It records only after you "
+                   "tell the others and they agree. You can change this in Settings.", quiet=True),
         ):
             w.setFixedWidth(440)
             lay.addWidget(w)

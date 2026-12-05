@@ -130,6 +130,38 @@ def test_app_gone_keeps_the_audio_as_incomplete(tmp_path, monkeypatch, capsys, f
     assert "app closed" in last["note"]
 
 
+def _ready_helper(monkeypatch, capsys, lines):
+    """The helper started ahead (--ready): it waits for "go <path>" before it opens anything."""
+    r, w = os.pipe()
+    monkeypatch.setattr("sys.stdin", os.fdopen(r, "r"))
+    wf = os.fdopen(w, "w")
+
+    def later():
+        for line, wait in lines:
+            time.sleep(wait)
+            wf.write(line + "\n")
+            wf.flush()
+        wf.close()
+
+    threading.Thread(target=later, daemon=True).start()
+    code = capture.main(["--ready"])
+    return code, [json.loads(l) for l in capsys.readouterr().out.splitlines()]
+
+
+def test_a_helper_started_ahead_records_once_told_where(tmp_path, monkeypatch, capsys, fake_devices):
+    out = tmp_path / "2026-12-02 090507 - A - ABCDEF12.partial.wav"
+    code, msgs = _ready_helper(monkeypatch, capsys, [("go " + str(out), 0.3), ("stop", 1.5)])
+    assert code == 0 and [m["state"] for m in msgs if "state" in m] == ["Recording", "Saved"]
+    assert msgs[-1]["path"].endswith("ABCDEF12.wav")
+
+
+def test_a_helper_started_ahead_and_not_needed_writes_nothing(tmp_path, monkeypatch, capsys, fake_devices):
+    opened = []
+    monkeypatch.setattr(devices, "microphone", lambda device_id="", not_id="": opened.append(1))
+    code, msgs = _ready_helper(monkeypatch, capsys, [("quit", 0.2)])
+    assert code == 0 and msgs == [] and opened == [] and list(tmp_path.iterdir()) == []
+
+
 def test_only_me_writes_silence_on_the_left(tmp_path, monkeypatch, capsys, fake_devices):
     out = tmp_path / "2026-12-02 090507 - A - ABCDEF12.partial.wav"
     code, msgs = run_capture(monkeypatch, capsys, out, 1.0, only_me=True)

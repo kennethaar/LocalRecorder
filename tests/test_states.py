@@ -2,9 +2,10 @@
 from localrecorder import shortcut, states
 
 
-def test_ready_panel_has_one_record_button():
+def test_ready_panel_has_one_tell_others_button():
+    """Two clicks record: Tell others, then They agreed: Record (A, 2026-12-05)."""
     v = states.panel_lines("Ready")
-    assert (v.status, v.hint, v.primary, v.second, v.bookmark) == ("Not recording", "", "Record", "", False)
+    assert (v.status, v.hint, v.primary, v.second, v.bookmark, v.cancel) == ("Not recording", "", "Tell others", "", False, False)
 
 
 def test_recording_panel_has_bookmark_and_stop_until_the_limit_nears():
@@ -14,8 +15,13 @@ def test_recording_panel_has_bookmark_and_stop_until_the_limit_nears():
     assert (v.hint, v.primary, v.second, v.bookmark) == ("Stops at 4:00. Keep going?", "Stop", "Keep going", False)
 
 
-def test_the_banner_says_tell_others_and_copy_notice():
-    assert states.ANNOUNCE_BANNER == "Tell others you're recording."
+def test_before_recording_the_panel_says_tell_others_then_they_agreed():
+    """Nothing records until the user says the others agreed (B, 2026-12-05)."""
+    v = states.ask_lines(1, "Teams")
+    assert (v.status, v.hint, v.primary, v.second, v.bookmark, v.cancel) == ("Call in Teams", "", "Tell others", "", False, True)
+    v = states.ask_lines(2, "Teams")
+    assert (v.status, v.hint, v.primary, v.cancel) == ("Call in Teams", "Paste it in the chat.", "They agreed: Record", True)
+    assert states.ask_lines(1, "").status == "Not recording"
     assert states.COPY_NOTICE == "Copy notice"
 
 
@@ -93,9 +99,9 @@ def _plain(html):
 
 def test_help_starts_with_why_in_the_words_of_the_first_slide():
     title, body = states.slides()[0]
-    assert title == "YOUR CALLS NEVER LEAVE THIS PC"
+    assert title == "YOUR CALLS, SUMMARIZED AND WRITTEN DOWN"
     text = _plain(states.help_html("0.10.0", ""))
-    assert text.index("Your calls never leave this PC.") < text.index("Record ")
+    assert text.index("Your calls, summarized and written down.") < text.index("Record ")
     assert " ".join(body) in text
 
 
@@ -104,7 +110,7 @@ def test_help_then_says_how_in_four_rows():
     rows = ["Record", "Read", "Find", "Ask first"]
     assert [text.index(r + " ") for r in rows] == sorted(text.index(r + " ") for r in rows)
     assert "Copy notice" in text and "Search" in text and "Bookmark" in text
-    assert "Announce recording" not in text and "on the banner or in the menu" in text
+    assert "Announce recording" not in text and "They agreed: Record" in text and "Tell others" in text
     assert "Tell the others" not in text and "Mark this" not in text
     assert len(text.split()) < 110     # short: it was over 200 words
 

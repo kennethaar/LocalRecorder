@@ -378,6 +378,32 @@ The maintainer drew the panel again (2026-12-05):
 - **In `notices.txt`, not in code**, one `code|text` line each, so a translator changes one
   line in a pull request. A test checks every line names a known language, once.
 
+### 22. Ask first: nothing records until they agreed (0.16.0)
+
+The banner came after the recording had started, so a call was on tape before anyone was told.
+The maintainer's rule (2026-12-05): recording does not start before the user confirms they told
+the others and got a yes. Of three mockups (one row; two steps; a tick box) the maintainer
+picked B, the two steps:
+
+    ○ Call in Teams                          [Tell others]  ×
+    ○ Call in Teams   Paste it in the chat.  [They agreed: Record]  ×
+
+- **The button is the instruction.** "Tell others" copies the notice; only then does
+  "They agreed: Record" show. One click more than before, on purpose: the confirmation cannot be
+  skipped past. × (or Hide) says no and nothing is written.
+- **The same for a call and for Record or Ctrl+Alt+R.** A call that ends before the yes takes the
+  question away. A session's next part (full file, or started again in a call) does not ask
+  again: the same people already agreed.
+- **Two clicks, not three (0.16.1).** Record before Tell others was a step too many: the idle
+  button is Tell others (mockup A of three). The menu's Start recording keeps its name.
+- **The recorder loads while it asks (0.16.1).** Starting the capture helper took 3 to 13 s on
+  Windows (numpy's DLLs), and a Stop in that time saved nothing. It starts with `--ready` when
+  the panel asks, opens no device, and records on `go <path>`; × or Hide ends it.
+- **The banner and Discard are gone.** Both were for a recording already running; with the yes
+  first, there is nothing left to tell or to throw away. Copy notice stays in the menu.
+- **The tagline follows it:** "Your calls, summarized and written down. On your PC only."
+  "Unless you share it" was cut (Krug): nobody wonders about it.
+
 ## Similar projects (researched 2026-12-02)
 
 | Project | Platforms | Capture | Speech | Take-away |

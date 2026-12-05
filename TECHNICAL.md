@@ -30,11 +30,11 @@ same. Without a tray (as on GNOME), the menu is on the panel (⋯).
 
 ## The notice
 
-Each recording starts with a banner on the panel, *Tell others you're recording.* **Copy notice**
-copies a short notice to paste in the meeting chat; × closes the banner; **Copy notice** in the
-menu (⋯) copies it again. It comes built in for English, Swedish, Norwegian, Danish, Finnish,
-Icelandic, Estonian, Latvian, Lithuanian and German. For any other language your calls are in,
-the local AI writes one. The app copies the one in your calls' language.
+Before every recording the panel asks first. **Tell others** copies a short notice to paste in
+the meeting chat; then **They agreed: Record** starts it, and × says no. Nothing records before
+that click. **Copy notice** in the menu (⋯) copies the notice again. It comes built in for
+English, Swedish, Norwegian, Danish, Finnish, Icelandic, Estonian, Latvian, Lithuanian and
+German. For any other language your calls are in, the local AI writes one. The app copies the one in your calls' language.
 
 ### Help translate
 

@@ -25,13 +25,14 @@ def _slides():
 
 def test_slides_start_with_why_then_how_and_end_with_ask_first():
     titles = [t for t, _ in _slides().values()]
-    assert titles[0] == "YOUR CALLS NEVER LEAVE THIS PC"   # the reason to pick it: few others do this
+    assert titles[0] == "YOUR CALLS, SUMMARIZED AND WRITTEN DOWN"
     why = " ".join(_slides()[1][1])
     order = ["summary", "to-dos", "wait for", "bookmarks", "transcript"]   # the transcript comes last
     assert [why.index(w) for w in order] == sorted(why.index(w) for w in order)
-    assert "no cloud" in why
+    assert why.startswith("On your PC only.")   # the reason to pick it: few others do this
     assert titles[-1] == "ASK FIRST"
-    assert "IT STARTS BY ITSELF" in titles
+    assert "IT STARTS BY ITSELF" not in titles   # it asks first (2026-12-05)
+    assert "They agreed: Record" in " ".join(" ".join(b) for _, b in _slides().values())
 
 
 def test_the_slides_use_the_panels_words():
@@ -74,6 +75,6 @@ def test_first_start_in_a_terminal_shows_the_slides(tmp_path):
         out += chunk
     assert p.wait(timeout=30) == 0
     text = out.decode()
-    assert "YOUR CALLS STAY ON THIS PC" in text
+    assert _slides()[1][0] in text                  # the first slide's title, as the file has it
     assert "1 of %d" % len(_slides()) in text
     assert "This window closes by itself." in text

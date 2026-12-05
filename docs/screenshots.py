@@ -59,13 +59,32 @@ def settle(app, w):
 
 
 def main():
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QPainter, QPixmap
     from PySide6.QtWidgets import QApplication
     from localrecorder import states, transcript
     from localrecorder.windows import Panel, TranscriptWindow
 
     app = QApplication.instance() or QApplication([])
 
-    # The panel while a call is recorded, with its banner.
+    # The panel asking first, when a call starts: Tell others, then They agreed: Record, one
+    # above the other in one picture.
+    shots = []
+    for step in (1, 2):
+        p = Panel(menu=None)
+        p.show_lines(states.ask_lines(step, "Teams"))
+        settle(app, p)
+        shots.append(p.grab())
+        p.hide()
+    ask = QPixmap(max(s.width() for s in shots), sum(s.height() for s in shots) + 8)
+    ask.fill(Qt.GlobalColor.transparent)
+    paint = QPainter(ask)
+    paint.drawPixmap(0, 0, shots[0])
+    paint.drawPixmap(0, shots[0].height() + 8, shots[1])
+    paint.end()
+    ask.save(str(DOCS / "ask.png"))
+
+    # The panel while a call is recorded.
     p = Panel(menu=None)
     p.set_recording(True)
     p.show_lines(states.recording_lines("23:41", ""))
@@ -88,7 +107,7 @@ def main():
     w = window(1120, 750)
     w.grab().save(str(DOCS / "summary.png"))
     w.close()
-    print("Saved panel.png and summary.png in", DOCS)
+    print("Saved ask.png, panel.png and summary.png in", DOCS)
 
 
 if __name__ == "__main__":

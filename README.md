@@ -1,21 +1,27 @@
 # Local Recorder
 
-Your calls never leave your PC. Record them, and get a summary with your to-dos, what you wait
-for and the moments you bookmarked. All made on your PC: no cloud, no account. The whole
-transcript too.
+Record your calls on your PC, get a summary with your to-dos, what you wait for and the moments
+you bookmarked. The whole transcript too. All made locally on your PC: no cloud, no account.
 
 For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discord, and others.
 
 ![The summary of a call beside its transcript](docs/summary.png)
 
-## Use it
+## How to use
 
-1. Join a call. Recording starts by itself, and a small panel shows it. Don't want it?
-   **Discard**. You can also press **Ctrl+Alt+R**, or **Record** on the panel.
-2. When the call is over, press **Stop** (or Ctrl+Alt+R again).
+1. Confirm you have informed the others you are recording. Join a call and a small panel asks:
+   click **Tell others** and paste the notice in the meeting chat. When they agree, click
+   **They agreed: Record**. Nothing records before that. Don't want to record? Click **×**.
+
+   ![The panel asks first: Tell others, then They agreed: Record](docs/ask.png)
+
+2. When the call is over, press **Stop**.
 3. A while later the summary opens: what the meeting was about, your to-dos, what you wait for
    from others, and your bookmarks. Tick off to-dos as you go. Click a time to hear the call from
    there.
+
+Not in a call app? Click **Tell others** on the panel, or press **Ctrl+Alt+R**, then **They agreed:
+Record**.
 
 ![The panel while recording](docs/panel.png)
 
@@ -32,16 +38,15 @@ what.
 
 ## Ask first
 
-Recording a call without telling the others is against the law in many places, and impolite
-everywhere. When a recording starts, the panel says *Tell others you're recording.* Click
-**Copy notice** and paste the short notice in the meeting chat. You can change the notice in
-Settings. Asking is still your job.
+Recording a call without telling the others is against the law in many places. So the app
+asks every time, and records only after you click **They agreed: Record**. You can change the
+notice in Settings.
 
 ## Words used
 
 | Word | What it means |
 | --- | --- |
-| **Panel** | The slim window that shows a recording: the time, Bookmark and Stop. |
+| **Panel** | The slim window that asks first, then shows the recording: the time, Bookmark and Stop. |
 | **Me** | You, through your microphone. |
 | **Others** | Everyone else on the call. |
 | **Bookmark** | A moment you marked while recording. |
@@ -62,8 +67,7 @@ You need Windows 10 or 11, or Linux, and about 5 GB of free disk space.
 
 ## Private
 
-Your recordings, summaries and transcripts stay on your PC. Nothing is sent anywhere. The app
-goes online only to download itself and its parts the first time, and to check once a week for
+Your recordings, summaries and transcripts stay on your PC. The app goes online only to download itself and its parts the first time, and to check once a week for
 a new version.
 
 Your recordings are in **Documents\Meeting Recordings** (you can change this in Settings).

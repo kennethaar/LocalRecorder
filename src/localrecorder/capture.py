@@ -5,6 +5,10 @@ what the call app plays, where that can be done (callaudio.py); else the speaker
 Runs as its own process, so a busy or stuck window never stalls the audio:
 
     python -m localrecorder.capture <out.partial.wav> [--mic ID] [--speakers ID] [--only-me] [--app NAME]
+    python -m localrecorder.capture --ready [...]   started ahead: waits for "go <out>" on stdin
+
+Started ahead (--ready), it loads and waits: "go <out.partial.wav>" starts the recording, any
+other line or EOF ends it without opening a device or writing a file.
 
 It reports one JSON object per line on stdout:
 
@@ -372,14 +376,29 @@ def finish(writer, out, why, full):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="localrecorder.capture")
-    p.add_argument("out")
+    p.add_argument("out", nargs="?", default="")
+    p.add_argument("--ready", action="store_true",
+                   help="started ahead: load, then wait for 'go <out>' on stdin; anything else ends it")
     p.add_argument("--mic", default="")
     p.add_argument("--speakers", default="")
     p.add_argument("--only-me", action="store_true")
     p.add_argument("--max-seconds", type=float, default=wav.MAX_SECONDS)
     p.add_argument("--app", default="", help="the call app, as call detection names it")
     a = p.parse_args(argv)
-    return run(a.out, a.mic, a.speakers, a.only_me, a.max_seconds, a.app)
+    if a.ready:
+        # Started while the app asks first: the slow part (numpy, the sound library) is done
+        # before they agree. Nothing is opened or written until "go".
+        try:
+            devices._sc()
+        except Exception:
+            pass   # run() says what is wrong, once told to go
+        line = sys.stdin.readline().strip()
+        if not line.startswith("go "):
+            return 0
+        a.out = line[3:].strip()
+    if not a.out:
+        p.error("the recording's path is needed")
+    return run(a.out,a.mic, a.speakers, a.only_me, a.max_seconds, a.app)
 
 
 if __name__ == "__main__":
