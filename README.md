@@ -22,7 +22,7 @@ For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discor
 
    <img src="docs/panel.png" width="411" alt="The panel while recording: the time, Bookmark and Stop">
 
-4. A while later the summary opens. Tick off to-dos as you go. Click a time to hear the call
+4. A while later, click **Summary ready**. Tick off to-dos as you go. Click a time to hear the call
    from there. Select lines and right-click **Highlight** to keep a part; the app names it.
 
    <img src="docs/summary.png" width="1120" alt="The summary of a call beside its transcript">

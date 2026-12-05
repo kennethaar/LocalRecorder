@@ -139,3 +139,15 @@ def test_summary_headings_count_what_is_left():
     assert states.todo_heading(0, 0) == "To do"
     assert states.waiting_heading(1) == "Waiting for · 1"
     assert states.waiting_heading(0) == "Waiting for"
+
+
+def test_summary_ready_says_click_to_open_where_a_click_opens_it():
+    """Mockup C, 2026-12-05: the notification offers the summary."""
+    assert states.summary_ready("Weekly sync", True) == "Summary ready: Weekly sync. Click to open."
+    assert states.summary_ready("Weekly sync", False) == "Summary ready: Weekly sync."
+    assert states.transcript_ready("Weekly sync", True) == "Transcript ready: Weekly sync. Click to open."
+
+
+def test_help_says_how_the_summary_is_opened():
+    text = _plain(states.help_html("0.17.5", ""))
+    assert "Summary ready" in text and "opens when" not in text

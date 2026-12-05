@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.5 - 2026-12-05
+
+- Recording: starts the instant you click They agreed: Record. The microphone and speakers open
+  while the panel asks, and what they hear before the click is thrown away, never written.
+- Summary: a notification, Summary ready, offers it; a click opens it. Nothing opens by itself
+  when the transcript is done, and Transcript ready shows only when no summary could be written.
+- Recording window: other windows may cover it, except while recording.
+
 ## 0.17.4 - 2026-12-05
 
 - Recording: a microphone Windows shares in plain float format, as the Live! Cam Sync webcam's

@@ -14,7 +14,7 @@
 2|Recording without telling them is against the law
 2|in many places.
 3t|THEN IT WRITES FOR YOU
-3|After the call the summary opens.
+3|After the call, click Summary ready.
 3|Click a line to hear that part of the call.
 4t|FIND IT AGAIN
 4|Bookmark keeps a moment you need later.

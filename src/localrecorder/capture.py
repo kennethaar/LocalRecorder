@@ -7,8 +7,9 @@ Runs as its own process, so a busy or stuck window never stalls the audio:
     python -m localrecorder.capture <out.partial.wav> [--mic ID] [--speakers ID] [--only-me] [--app NAME]
     python -m localrecorder.capture --ready [...]   started ahead: waits for "go <out>" on stdin
 
-Started ahead (--ready), it loads and waits: "go <out.partial.wav>" starts the recording, any
-other line or EOF ends it without opening a device or writing a file.
+Started ahead (--ready), while the app asks first, it loads and opens the devices, and throws
+away what they hear: "go <out.partial.wav>" keeps all from that instant on, so a recording starts
+the moment the user says they agreed. Any other line or EOF ends it without writing a file.
 
 It reports one JSON object per line on stdout:
 
@@ -139,6 +140,14 @@ class Feed:
             parts.append("lost %.1f s of %s while the PC was too busy" % (self.lost / wav.RATE, self.name))
         return "; ".join(parts)
 
+    def drop(self):
+        """Forgets what came before: heard while asking, before anyone agreed."""
+        with self.lock:
+            self.chunks.clear()
+            self.buffered = 0
+            self.peak = 0.0
+            self.dropped = self.lost = 0
+
     def close(self):
         self.running = False
         self.thread.join(0.5)   # a silent Windows loopback may never return; it is a daemon
@@ -161,52 +170,44 @@ def watch_stdin(stop: threading.Event, why: list):
     stop.set()
 
 
-def run(out, mic_id="", speakers_id="", only_me=False, max_seconds=wav.MAX_SECONDS, app=""):
+def read_go():
+    """The path from "go <path>" on stdin; None for anything else, or EOF."""
+    line = sys.stdin.readline().strip()
+    return line[3:].strip() if line.startswith("go ") else None
+
+
+def run(out, mic_id="", speakers_id="", only_me=False, max_seconds=wav.MAX_SECONDS, app="", wait_go=None):
+    """wait_go: started ahead; opens the devices, then asks it for the path (read_go)."""
     stop = threading.Event()
     why = []      # why it stopped early, when it did
-    threading.Thread(target=watch_stdin, args=(stop, why), daemon=True).start()
+    if wait_go is None:
+        threading.Thread(target=watch_stdin, args=(stop, why), daemon=True).start()
     mic = None
     outs = []
     writer = None
     full = False
     try:
-        mdev = devices.microphone(mic_id)
-        if mdev is None:
-            raise RuntimeError("No microphone is on. Turn one on and try again.")
-        if mic_id and str(mdev.id) != mic_id:
-            say("The chosen microphone is not connected, so %s records you" % mdev.name)
-        mic = Feed("microphone " + mdev.name, mdev)
-        only_app = ""   # the call app, when Others is only what it plays
-        if only_me:
-            say("Only me: the speakers are not recorded")
-        elif app:
-            outs = _call_feeds(app)
-            if outs:
-                only_app = app
-            else:
-                say("Cannot record only %s here: recording the speakers" % app)
-        if not only_me and not outs:
-            spk, note = devices.outputs(speakers_id)
-            if note:
-                say(note)
-            for s in spk:
-                try:
-                    outs.append(Feed(s.name, devices.loopback(s)))
-                except Exception as e:
-                    say("Cannot record from %s: %r" % (s.name, e))
-            if not outs:
-                raise RuntimeError("No speaker or headset is on. Turn one on and try again.")
+        try:
+            mdev, mic, outs, only_app = _open(mic_id, speakers_id, only_me, app)
+        except Exception as e:
+            if wait_go is None:
+                raise
+            mdev, failed = None, e   # said once told to go: nothing to say if they said no
+        if wait_go is not None:
+            out = wait_go()
+            if not out:
+                for f in ([mic] if mic else []) + outs:
+                    f.drop()
+                return 0
+            for f in ([mic] if mic else []) + outs:
+                f.drop()   # from this instant on
+            threading.Thread(target=watch_stdin, args=(stop, why), daemon=True).start()
+            if mdev is None:
+                raise failed
         writer = wav.Writer(out)
-        for f in [mic] + outs:
-            f.started.wait(5)
-        if mic.gone:
-            raise RuntimeError("The microphone did not start.")
-        if outs and all(f.gone for f in outs):
-            raise RuntimeError("The speakers did not start.")
         names = "only me" if only_me else ", ".join(f.name for f in outs if not f.gone)
         emit(state="Recording", detail="%s / %s" % (mdev.name, names), others=only_app)
         say("Recording: %s / %s" % (mdev.name, names))
-
         start = time.monotonic()
         frames = 0
         last_check = last_level = 0.0
@@ -282,6 +283,50 @@ def run(out, mic_id="", speakers_id="", only_me=False, max_seconds=wav.MAX_SECON
                 say("Kept recording: " + note)
             f.close()
     return finish(writer, out, why, full)
+
+
+def _open(mic_id, speakers_id, only_me, app):
+    """The microphone and the speakers (or the call app), started: (mic device, mic feed,
+    others' feeds, the call app when Others is only it)."""
+    outs, mic = [], None
+    try:
+        mdev = devices.microphone(mic_id)
+        if mdev is None:
+            raise RuntimeError("No microphone is on. Turn one on and try again.")
+        if mic_id and str(mdev.id) != mic_id:
+            say("The chosen microphone is not connected, so %s records you" % mdev.name)
+        mic = Feed("microphone " + mdev.name, mdev)
+        only_app = ""   # the call app, when Others is only what it plays
+        if only_me:
+            say("Only me: the speakers are not recorded")
+        elif app:
+            outs = _call_feeds(app)
+            if outs:
+                only_app = app
+            else:
+                say("Cannot record only %s here: recording the speakers" % app)
+        if not only_me and not outs:
+            spk, note = devices.outputs(speakers_id)
+            if note:
+                say(note)
+            for s in spk:
+                try:
+                    outs.append(Feed(s.name, devices.loopback(s)))
+                except Exception as e:
+                    say("Cannot record from %s: %r" % (s.name, e))
+            if not outs:
+                raise RuntimeError("No speaker or headset is on. Turn one on and try again.")
+        for f in [mic] + outs:
+            f.started.wait(5)
+        if mic.gone:
+            raise RuntimeError("The microphone did not start.")
+        if outs and all(f.gone for f in outs):
+            raise RuntimeError("The speakers did not start.")
+        return mdev, mic, outs, only_app
+    except Exception:
+        for f in ([mic] if mic else []) + outs:   # opened, then another failed
+            f.close()
+        raise
 
 
 def _call_feeds(app):
@@ -386,16 +431,9 @@ def main(argv=None):
     p.add_argument("--app", default="", help="the call app, as call detection names it")
     a = p.parse_args(argv)
     if a.ready:
-        # Started while the app asks first: the slow part (numpy, the sound library) is done
-        # before they agree. Nothing is opened or written until "go".
-        try:
-            devices._sc()
-        except Exception:
-            pass   # run() says what is wrong, once told to go
-        line = sys.stdin.readline().strip()
-        if not line.startswith("go "):
-            return 0
-        a.out = line[3:].strip()
+        # Started while the app asks first: it loads and opens the devices before they
+        # agree, and writes from the instant of "go" (2026-12-05). Nothing is written before.
+        return run("", a.mic, a.speakers, a.only_me, a.max_seconds, a.app, wait_go=read_go)
     if not a.out:
         p.error("the recording's path is needed")
     return run(a.out,a.mic, a.speakers, a.only_me, a.max_seconds, a.app)

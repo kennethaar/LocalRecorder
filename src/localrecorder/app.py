@@ -135,6 +135,7 @@ class App(QObject):
         self.tray.activated.connect(self.tray_click)
         self.tray.messageClicked.connect(self.message_clicked)
         self.update_news = ""
+        self.click_wav = ""   # the recording a click on the last message opens
         self.update_found.connect(self.tell_update)
         if self.has_tray:
             self.tray.show()
@@ -302,8 +303,9 @@ class App(QObject):
 
     def ready_capture(self):
         """Starts the capture helper while the app asks first: loading it takes seconds on some
-        PCs, and Stop pressed before it runs saved nothing (0.16.0). It opens no device and
-        writes nothing until start() says go."""
+        PCs, and Stop pressed before it runs saved nothing (0.16.0). It opens the devices too,
+        and throws away what they hear, so a recording starts the instant start() says go
+        (0.17.5). Nothing is written before that."""
         if self.spare is not None and self.spare.state() != QProcess.ProcessState.NotRunning:
             return
         self.drop_ready_capture()
@@ -571,7 +573,7 @@ class App(QObject):
     def notify(self, text, warning=False):
         """A message for errors that need the user, and completion: from the tray, or where there
         is none, the desktop's notifications."""
-        self.update_news = ""   # a click on this message opens nothing
+        self.update_news = self.click_wav = ""   # a click on this message opens nothing
         if self.has_tray:
             self.tray.showMessage(NOTE_TITLE, text, QSystemTrayIcon.MessageIcon.Warning if warning else QSystemTrayIcon.MessageIcon.Information)
         elif __import__("shutil").which("notify-send"):
@@ -589,10 +591,22 @@ class App(QObject):
         self.notify(states.update_message(version) + ("" if self.has_tray else " " + update.PAGE))
         self.update_news = version
 
+    def offer(self, wav, summary):
+        """Summary ready (or, with none, Transcript ready): a click opens it."""
+        name = naming.recording_title(Path(wav))[0]
+        self.notify((states.summary_ready if summary else states.transcript_ready)(name, self.has_tray))
+        self.click_wav = wav
+
     def message_clicked(self):
-        """A click on the last tray message: the new version's page, when that was the news."""
+        """A click on the last tray message: the new version's page, or the recording it said
+        was ready, in the transcript window (the summary first). By then a WAV may be an M4A."""
         if self.update_news:
             QDesktopServices.openUrl(QUrl(update.PAGE))
+        elif self.click_wav:
+            p = Path(self.click_wav)
+            if not p.exists() and p.with_suffix(".m4a").exists():
+                p = p.with_suffix(".m4a")
+            self.open_player(str(p))
 
     def panel_hidden(self):
         """Hide on the panel: each time, a note by the clock says where the app went. While
@@ -674,6 +688,7 @@ class App(QObject):
                               tray_icon("progress", self.tx_percent if self.tx_step > 2 else -1) if self.tx_state == "Working" else self.icons["idle"])
         self.panel.show_lines(v)
         self.panel.set_keys(self.keys(), self.mark_keys())
+        self.notice.keep_on_top(self.state in ("Starting", "Recording"))   # else others may cover it
 
     # ------------------------------------------------------------ calls
     def detect_call(self):
@@ -741,12 +756,9 @@ class App(QObject):
             return
         tx = self.notice_tx(wav)
         if tx == "ready":
-            # Done: the transcript window takes the recording window's place. Not during
-            # another call; then only the tray message says it is ready.
-            shown = self.notice.isVisible()
+            # Done: it closes, and nothing opens by itself. Summary ready, a notification,
+            # offers the summary when it is written (mockup C, 2026-12-05).
             self.notice.hide()
-            if shown and self.state not in ("Recording", "Starting", "Saving"):
-                self.open_player(wav, fresh=True)
             return
         kind = "Incomplete" if naming.is_incomplete(Path(wav)) else "Saved"
         v = states.notice_view(kind, tx)
@@ -800,17 +812,14 @@ class App(QObject):
         win.activateWindow()
         win.box.setFocus()
 
-    def open_player(self, wav, query="", line=-1, fresh=False):
+    def open_player(self, wav, query="", line=-1):
         """The transcript to read, search and listen to; from Search recordings, at that line
         with the same words marked. Without its .srt (made by another tool), the text file opens
-        instead. fresh: a new transcript was just written, so an open window is opened again."""
+        instead."""
         from . import notes
         txt = lambda w: naming.transcript_path(Path(w), "txt")
         open_text = lambda w=wav: QDesktopServices.openUrl(QUrl.fromLocalFile(str(txt(w))))
         win = self.players.get(wav)
-        if fresh and win is not None and win.isVisible():
-            win.close()
-            win = None
         if win is not None and win.isVisible():
             win.raise_()
             win.activateWindow()
@@ -922,8 +931,7 @@ class App(QObject):
                 say("Transcript ready: %s" % txt)
                 announce.heard(self.tx_language)
                 wav = self.apply_tx_rename(wav)
-                self.notify("Transcript ready: " + naming.recording_title(Path(wav))[0])
-                self.queue_notes(wav)
+                self.queue_notes(wav)   # Summary ready says it is done
             except Exception as e:
                 self.tx_state, self.tx_error = "Error", "Could not write the transcript: %s" % e
         elif self.tx_state == "Working":
@@ -1029,12 +1037,14 @@ class App(QObject):
             if win is not None:
                 win.set_notes(n)
             if win is None or not win.isVisible():
-                self.notify("Summary ready: " + naming.recording_title(Path(wav))[0])
+                self.offer(wav, summary=True)
         except Exception as e:
             if err:
                 say("Notes helper said: " + err[-3000:])
             self.nt_failed[wav] = str(e)
             say("Summary failed: %s" % e)
+            if win is None or not win.isVisible():
+                self.offer(wav, summary=False)   # no summary: the transcript is ready all the same
         self.show_notes(wav)
         QTimer.singleShot(1000, self.shrink_next)   # it waited for the summary
 

@@ -95,7 +95,7 @@ class View:
 
 def notice_view(kind: str, tx: str) -> View:
     """The recording window. kind: Saved or Incomplete; tx: "", queued, busy or failed. Once the
-    transcript is ready, the transcript window takes its place."""
+    transcript is ready it closes; Summary ready, a notification, offers the summary."""
     if tx == "queued":
         return View("Waiting to transcribe", "Cancel")
     if tx == "busy":
@@ -103,6 +103,17 @@ def notice_view(kind: str, tx: str) -> View:
     if tx == "failed":
         return View("Transcription failed", "Try again")
     return View("Recording saved, but incomplete" if kind == "Incomplete" else "Recording saved", "Transcribe")
+
+
+def summary_ready(name: str, clickable: bool) -> str:
+    """The notification that offers the summary (mockup C, 2026-12-05). clickable: a tray
+    message, which opens it; without a tray the desktop's notification cannot."""
+    return "Summary ready: %s." % name + (" Click to open." if clickable else "")
+
+
+def transcript_ready(name: str, clickable: bool) -> str:
+    """When no summary comes (it could not be written), the transcript is offered instead."""
+    return "Transcript ready: %s." % name + (" Click to open." if clickable else "")
 
 
 def transcribe_line(step: int, percent: int, minutes: float, download: str = "") -> str:
@@ -299,7 +310,7 @@ def help_html(version: str, shortcut: str) -> str:
     # Each thing once (Krug, 2026-12-05): why asking first matters is on the slides; Copy notice
     # is in the menu and says what it does.
     rows = (("Record", "Join a call: <b>Tell others</b>, then <b>They agreed: Record</b>." + record),
-            ("Read", "The summary opens when it is ready. Click a line to hear it."),
+            ("Read", "Click <b>Summary ready</b> when it shows. Click a line to hear it."),
             ("Find", "<b>Bookmark</b>%s keeps a moment. <b>Recordings</b> finds words in every call." % mark))
     return ("<b>Local Recorder %s</b><p><b>%s.</b><br>%s</p><table cellspacing='4'>%s</table>"
             % (version, title[0] + title[1:].lower().replace(" pc", " PC"), " ".join(body),

@@ -879,3 +879,49 @@ def test_waiting_fors_are_hourglasses_in_the_same_row_that_say_what_and_play_it(
     _mouse(bar, "release", x, 6, Qt.MouseButton.NoButton)
     assert w.player.played == [3.0]
     w.close()
+
+
+def _notice_app(tmp_path, tx="ready"):
+    from types import SimpleNamespace
+    from localrecorder.windows import Notice
+    _app()
+    wav = tmp_path / "2026-12-05 140200 - Weekly sync - 1A2B3C4D.wav"
+    wav.write_bytes(b"")
+    opened, told = [], []
+    fake = SimpleNamespace(notice=Notice(), notice_wav=str(wav), notice_tx=lambda w: tx, state="Ready",
+                           open_player=lambda w, *a, **k: opened.append(str(w)), has_tray=True,
+                           notify=lambda text, warning=False: told.append(text), update_news="", click_wav="")
+    return fake, wav, opened, told
+
+
+def test_transcript_ready_closes_the_recording_window_and_opens_nothing(tmp_path):
+    """Mockup C, 2026-12-05: the summary is offered by its notification, nothing opens by itself."""
+    from localrecorder.app import App
+    fake, wav, opened, _ = _notice_app(tmp_path)
+    fake.notice.show()
+    App.update_notice(fake)
+    assert not fake.notice.isVisible() and opened == []
+
+
+def test_a_click_on_summary_ready_opens_the_summary_even_once_shrunk(tmp_path):
+    from localrecorder.app import App
+    fake, wav, opened, told = _notice_app(tmp_path)
+    App.offer(fake, wav=str(wav), summary=True)
+    assert told == ["Summary ready: Weekly sync. Click to open."]
+    wav.unlink()
+    wav.with_suffix(".m4a").write_bytes(b"")
+    App.message_clicked(fake)
+    assert opened == [str(wav.with_suffix(".m4a"))]
+
+
+def test_recording_window_is_on_top_only_while_recording():
+    from PySide6.QtCore import Qt
+    from localrecorder.windows import Notice
+    _app()
+    w = Notice()
+    on_top = lambda: bool(w.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+    assert not on_top()
+    w.keep_on_top(True)
+    assert on_top()
+    w.keep_on_top(False)
+    assert not on_top()

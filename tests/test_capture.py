@@ -15,9 +15,10 @@ from localrecorder import capture, devices
 class FakeDevice:
     """Delivers a sine at freq and amp, in real time, at rate_factor of its nominal speed."""
 
-    def __init__(self, name, freq, amp, rate_factor=1.0, fail=False):
+    def __init__(self, name, freq, amp, rate_factor=1.0, fail=False, opens_in=0.0):
         self.id = self.name = name
         self.freq, self.amp, self.rate_factor, self.fail = freq, amp, rate_factor, fail
+        self.opens_in = opens_in
 
     def recorder(self, samplerate, channels, blocksize):
         dev = self
@@ -26,6 +27,7 @@ class FakeDevice:
             def __enter__(self):
                 if dev.fail:
                     raise RuntimeError("device gone")
+                time.sleep(dev.opens_in)
                 self.t = 0
                 self.start = time.monotonic()
                 return self
@@ -131,7 +133,7 @@ def test_app_gone_keeps_the_audio_as_incomplete(tmp_path, monkeypatch, capsys, f
 
 
 def _ready_helper(monkeypatch, capsys, lines):
-    """The helper started ahead (--ready): it waits for "go <path>" before it opens anything."""
+    """The helper started ahead (--ready): it opens the devices and waits for "go <path>"."""
     r, w = os.pipe()
     monkeypatch.setattr("sys.stdin", os.fdopen(r, "r"))
     wf = os.fdopen(w, "w")
@@ -156,10 +158,20 @@ def test_a_helper_started_ahead_records_once_told_where(tmp_path, monkeypatch, c
 
 
 def test_a_helper_started_ahead_and_not_needed_writes_nothing(tmp_path, monkeypatch, capsys, fake_devices):
-    opened = []
-    monkeypatch.setattr(devices, "microphone", lambda device_id="", not_id="": opened.append(1))
     code, msgs = _ready_helper(monkeypatch, capsys, [("quit", 0.2)])
-    assert code == 0 and msgs == [] and opened == [] and list(tmp_path.iterdir()) == []
+    assert code == 0 and msgs == [] and list(tmp_path.iterdir()) == []
+
+
+def test_a_helper_started_ahead_records_from_the_instant_of_go(tmp_path, monkeypatch, capsys, fake_devices):
+    """They agreed: Record waited for the devices to open (2026-12-05). Opened while asking,
+    the recording holds all from the click on, and nothing from before it."""
+    for d in fake_devices:
+        d.opens_in = 1.0
+    out = tmp_path / "2026-12-02 090507 - A - ABCDEF12.partial.wav"
+    code, msgs = _ready_helper(monkeypatch, capsys, [("go " + str(out), 2.0), ("stop", 1.0)])
+    assert code == 0 and msgs[-1]["state"] == "Saved"
+    left, _ = channels(msgs[-1]["path"])
+    assert 0.8 < len(left) / 48000 < 1.3, len(left) / 48000
 
 
 def test_only_me_writes_silence_on_the_left(tmp_path, monkeypatch, capsys, fake_devices):

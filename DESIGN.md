@@ -398,7 +398,12 @@ picked B, the two steps:
   button is Tell others (mockup A of three). The menu's Start recording keeps its name.
 - **The recorder loads while it asks (0.16.1).** Starting the capture helper took 3 to 13 s on
   Windows (numpy's DLLs), and a Stop in that time saved nothing. It starts with `--ready` when
-  the panel asks, opens no device, and records on `go <path>`; × or Hide ends it.
+  the panel asks, and records on `go <path>`; × or Hide ends it.
+- **The devices open while it asks (0.17.5).** Opening them after the click took 0.5 to 1 s,
+  so the first words after They agreed were lost. The helper now opens them when the panel asks
+  and throws away what they hear; `go` keeps all from that instant on. Nothing is written
+  before the yes. Windows shows its microphone-in-use mark while the panel asks: the price of
+  not losing the first words. A click before the helper has loaded still waits for the load.
 - **Each thing once (0.16.3).** Krug: the README, slides, Help and Welcome had told the
   ask-first rule up to three times each. Now why (the law) is told where you ask: the Tell others
   slide and README step 2. Help says how, the slides say why; neither repeats the other's list.
@@ -432,6 +437,11 @@ selected and right-click Highlight (B), only after recording; a ✓ row under th
   information, not a call to act: others may cover it and the tray brings it back. Asking and
   recording keep it in view (section 2's on-top need is for those). Without a title bar, its
   title line is shaded like one.
+- **Summary ready offers the summary; nothing opens by itself (0.17.5, mockup C of three).**
+  The transcript window opening when the transcript was done took over the screen, a minute
+  before the summary it led with. Now the recording window closes, and one notification,
+  Summary ready, opens the summary when clicked. Transcript ready shows only when no summary
+  could be written. The recording window is on top only while a recording runs, as the panel.
 
 ## Similar projects (researched 2026-12-02)
 

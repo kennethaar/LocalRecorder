@@ -64,6 +64,17 @@ class Floating(QWidget):
         self.box.setContentsMargins(14, 12, 14, 12)
         self.box.setSpacing(4)
 
+    def keep_on_top(self, want):
+        """Over other windows only while that matters (asking, recording); otherwise they may
+        cover it, and the tray brings it back. Qt hides a window whose flags change, so it is
+        shown again, without taking focus."""
+        if bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) == want:
+            return
+        shown, minimised = self.isVisible(), self.isMinimized()
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, want)
+        if shown:
+            self.showMinimized() if minimised else self.show()
+
     def closeEvent(self, e):
         e.ignore()
         if not self.can_close():     # the panel while recording: always in view
@@ -385,19 +396,9 @@ class Panel(Floating):
                                   "record" if v.primary.endswith("Record") else "stop"))
         self.no.setVisible(v.cancel)
         self.hide_button.setVisible(self.frameless and not self.on)   # never hidden while recording
-        self._on_top(self.on or v.cancel)
+        self.keep_on_top(self.on or v.cancel)   # idle, other windows may cover it
         self._tips()
         self.fit()
-
-    def _on_top(self, want):
-        """Over other windows only while it asks or records; idle, they may cover it, and the
-        tray brings it back. Qt hides a window whose flags change, so it is shown again."""
-        if bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) == want:
-            return
-        shown = self.isVisible()
-        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, want)
-        if shown:
-            self.show()
 
     def set_lines(self, status, hint=""):
         """A message in the panel: Discarding..., Discarded, or what needs the user."""
@@ -515,7 +516,7 @@ class Notice(Floating):
         self.minimise_on_close = False   # × hides it, as before
         W = Qt.WindowType
         self.setWindowFlags(W.Window | W.CustomizeWindowHint | W.WindowTitleHint | W.WindowMinimizeButtonHint
-                            | W.WindowCloseButtonHint | W.WindowStaysOnTopHint | W.WindowDoesNotAcceptFocus)
+                            | W.WindowCloseButtonHint | W.WindowDoesNotAcceptFocus)   # on top: keep_on_top
         # Qt would grow it in place as lines show, reaching below the screen for a moment;
         # show_view ends in fit(), which moves and resizes in one step.
         from PySide6.QtWidgets import QLayout
@@ -1569,8 +1570,8 @@ def _search_box(placeholder):
 class TranscriptWindow(QWidget):
     """The transcript to read, search and listen to. Turns of each speaker, one clickable line
     per stretch of speech; the playing line is lit and kept in view. Space plays and pauses,
-    Ctrl+F searches, Enter goes to the next match. Rename and Show in folder are here too: it
-    opens by itself when the transcript is done, so there is no window in between."""
+    Ctrl+F searches, Enter goes to the next match. Rename and Show in folder are here too.
+    Opened from Summary ready, Recordings or the recording window, the summary first."""
     closed = Signal()
 
     def __init__(self, title, segs, player, can_play, open_text, transcribe_again, rename, show_folder, marks=(),
