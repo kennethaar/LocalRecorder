@@ -129,3 +129,25 @@ def test_the_search_window_lists_similar_lines_under_their_own_heading(folder, m
     assert any("down by the shore" in t for t in texts[heading:])     # then the similar line
     assert w.summary.text() == "1 line in 1 meeting, and 1 that may be about it"
     w.close()
+
+
+def test_exit_does_not_wait_for_a_transcript_being_indexed(tmp_path, monkeypatch):
+    import threading
+    import time
+    monkeypatch.setattr(meaning, "_stopping", threading.Event())
+    monkeypatch.setattr(meaning, "_pool", None)
+
+    class SlowModel(FakeModel):
+        def embed(self, texts):
+            time.sleep(0.05)
+            return super().embed(texts)
+    monkeypatch.setattr(meaning, "shared_model", SlowModel)
+    meeting(tmp_path, "2026-12-03 182600 - Long - 3EB1B383", FILLER * 400)    # a long call: seconds to index
+    job = meaning.submit(lambda: meaning.index_folder(tmp_path))
+    time.sleep(0.3)
+    t = time.monotonic()
+    meaning.stop()
+    with pytest.raises(meaning.Stopped):
+        job.result(timeout=5)
+    assert time.monotonic() - t < 1
+    assert len(meaning.missing(tmp_path)) == 1                         # nothing half-made: indexed at the next start

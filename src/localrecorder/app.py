@@ -372,8 +372,7 @@ class App(QObject):
             self.continuing = False
             self.next_phase = ""
         if self.closing and self.cap is None:
-            self.stop_notes()
-            self.qapp.exit(0)   # quit() would ask the windows, and the panel says no
+            self.exit_now()
 
     def saved(self, path, kind, note, full):
         minutes = (time.monotonic() - self.session_start) / 60 if self.session_start else 0
@@ -1049,6 +1048,8 @@ class App(QObject):
                 done = meaning.index_folder(folder)
                 if done:
                     say("Ready for search by meaning: %d transcript(s)" % done)
+            except meaning.Stopped:
+                say("Search by meaning: indexing stopped at exit, goes on at the next start")
             except Exception as e:
                 say("Search by meaning not ready: %r" % e)
         meaning.submit(run)
@@ -1171,7 +1172,14 @@ class App(QObject):
             self.closing = True
             self.stop()
             return
+        self.exit_now()
+
+    def exit_now(self):
         self.stop_notes()
+        for win in list(self.players.values()):
+            win.close()     # stops playing
+        if "localrecorder.meaning" in sys.modules:
+            sys.modules["localrecorder.meaning"].stop()   # else exit waits for a transcript being indexed
         self.qapp.exit(0)   # quit() would ask the windows, and the panel says no
 
     def copy_report(self):

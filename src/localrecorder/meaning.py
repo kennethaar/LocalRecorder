@@ -12,6 +12,7 @@ It runs on onnxruntime and tokenizers, which faster-whisper already brings.
 import hashlib
 import os
 import re
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +31,21 @@ MAX_LINES = 10
 # ------------------------------------------------------------------ one worker in the background
 _pool = None
 _model = None
+_stopping = threading.Event()
+BATCH = 32           # lines embedded at a time; exit waits for one batch at most
+
+
+class Stopped(Exception):
+    """The app is exiting: the work in hand is dropped and done again at the next start."""
+
+
+def stop():
+    """At exit: the meaning thread stops after the batch in hand, and nothing waiting starts.
+    Python waits for this thread before the process ends, so a long transcript being indexed
+    would otherwise keep the app from closing for a minute or more."""
+    _stopping.set()
+    if _pool is not None:
+        _pool.shutdown(wait=False, cancel_futures=True)
 
 
 def submit(fn):
@@ -56,6 +72,8 @@ def index_folder(folder):
     if todo:
         model = shared_model()
         for srt in todo:
+            if _stopping.is_set():
+                raise Stopped()
             build_index(model, srt)
     return len(todo)
 
@@ -119,11 +137,21 @@ def load_index(srt):
         return None
 
 
+def _embed(model, texts):
+    """model.embed a batch at a time, so exit can stop it in between."""
+    out = []
+    for k in range(0, len(texts), BATCH):
+        if _stopping.is_set():
+            raise Stopped()
+        out.append(model.embed(texts[k:k + BATCH]))
+    return np.concatenate(out)
+
+
 def build_index(model, srt):
     segs = transcript.parse_srt(Path(srt).read_text(encoding="utf-8"))
     texts = [s.text for s in segs]
     stretches = [" ".join(texts[max(0, i - 1): i + 2]) for i in range(len(texts))]
-    lines, around = (model.embed(texts), model.embed(stretches)) if texts else (np.zeros((0, 1)), np.zeros((0, 1)))
+    lines, around = (_embed(model, texts), _embed(model, stretches)) if texts else (np.zeros((0, 1)), np.zeros((0, 1)))
     path = index_path(srt)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp.npz")

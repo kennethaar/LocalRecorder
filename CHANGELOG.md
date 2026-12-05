@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.1 - 2026-12-05
+
+- Exit: the app closes at once, also while it readies a transcript for search by meaning (it
+  could wait a minute or more after a transcript was opened). The indexing goes on at the next start.
+- Exit: open transcript windows close and stop playing first.
+- README: for everyday users, in plain words; the technical details moved to TECHNICAL.md.
+- README: new pictures of the panel and of the summary beside the transcript, made by
+  docs/screenshots.py from the real windows.
+
 ## 0.15.0 - 2026-12-05
 
 - Panel: Announce recording is gone from the row; the banner under it does that job. While
