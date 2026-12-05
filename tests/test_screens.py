@@ -259,6 +259,16 @@ def _recording(folder, stamp, name, text=""):
     return wav
 
 
+def _settle(w):
+    """The window reads the folder on a thread: lets the event loop hand the result back."""
+    import time
+    end = time.monotonic() + 5
+    while w.busy and time.monotonic() < end:
+        _app().processEvents()
+        time.sleep(0.005)
+    assert not w.busy
+
+
 def test_the_recordings_window_lists_recordings_by_day_and_opens_one(tmp_path):
     import datetime
     from localrecorder.windows import RecordingsWindow
@@ -267,6 +277,7 @@ def test_the_recordings_window_lists_recordings_by_day_and_opens_one(tmp_path):
     new = _recording(tmp_path, today + " 140000", "Weekly sync")
     _recording(tmp_path, "2026-11-03 103000", "Kari one to one")
     w = RecordingsWindow(tmp_path)
+    _settle(w)
     opened = []
     w.opened.connect(opened.append)
     texts = _texts(w)
@@ -285,6 +296,7 @@ def test_typing_in_the_recordings_window_shows_the_lines_found(tmp_path):
     w = RecordingsWindow(tmp_path)
     w.box.setText("budget")
     w.search()
+    _settle(w)
     texts = _texts(w)
     assert any("budget" in t for t in texts) and "Tuesday 3 November" not in texts
     w.close()

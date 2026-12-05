@@ -40,7 +40,7 @@ def panel_lines(state: str) -> Lines:
     if state == "Ready":   # two clicks record: Tell others, then They agreed: Record (A, 2026-12-05)
         return Lines("Not recording", "", TELL_OTHERS)
     if state == "Starting":
-        return Lines("Starting...", "", "Stop")
+        return Lines("Loading the recorder...", "", "Stop")   # 3 to 13 s on some PCs: say why
     if state == "Saving":
         return Lines("Saving...", "Keep the app open until it is saved.", "Stop")
     return Lines(state)
@@ -239,6 +239,7 @@ def waiting_heading(total: int) -> str:
 
 SIMILAR_HEADING = "Similar"
 SIMILAR_LOOKING = "Looking for lines that may be about it..."
+SEARCHING = "Searching..."   # the first search reads every transcript: seconds on a big folder
 
 
 TRAY_TOAST = ("Local Recorder", "Still running in the tray.")

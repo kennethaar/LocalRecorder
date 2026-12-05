@@ -2247,66 +2247,117 @@ class RecordingsWindow(QWidget):
         lay.addLayout(row)
         self.timer = QTimer(self, singleShot=True, interval=250, timeout=self.search)
         self.slow = QTimer(self, singleShot=True, interval=700, timeout=lambda: self.show_hits(looking=True))
+        self.waiting = QTimer(self, singleShot=True, interval=300, timeout=self._searching)
         self.found_similar.connect(self._similar_arrived)
         self.hits, self.similar = [], []
+        from .background import Latest
+        self.looker, self._todo = Latest("search", self), None
         self.search()
 
-    def show_list(self):
-        """No words typed: the recordings, under Today, Yesterday or their date."""
-        from . import naming
-        self.summary.hide()
-        self.hint.hide()
+    @property
+    def busy(self):
+        """Still looking, or still drawing what was found."""
+        return self.looker.busy or self._todo is not None
+
+    def _fill(self, rows):
+        """Puts rows (functions that each add to the list) on screen a few at a time, a frame's
+        worth per turn of the event loop: a long list never holds the window (300 lines took
+        0.4 s on Linux, more on Windows). Replaces any list still being drawn."""
         body = QWidget()
         col = QVBoxLayout(body)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(2)
-        day = None
-        for wav, at in naming.by_time(self.folder):
+        self.scroll.setWidget(body)
+        self._todo = (col, iter(rows))
+        self._fill_more()
+
+    def _fill_more(self):
+        if self._todo is None:
+            return
+        import time
+        todo = self._todo
+        col, rows = todo
+        end = time.monotonic() + 0.015
+        for add in rows:
+            add(col)
+            if time.monotonic() > end:
+                QTimer.singleShot(0, self._fill_more)
+                return
+        if self._todo is todo:
+            col.addStretch(1)
+            self._todo = None
+
+    def show_list(self, recordings):
+        """No words typed: the recordings, under Today, Yesterday or their date."""
+        from . import naming
+        self.summary.hide()
+        self.hint.hide()
+        rows, day = [], None
+        for wav, at in recordings:
             heading = self._states.day_heading(at.date()) if at else ""
             if heading != day:
                 day = heading
-                col.addSpacing(10)
-                col.addWidget(_label(heading or "Other", bold=True))
-            name = naming.recording_title(wav)[0]
-            row = _link(lambda href: self.opened.emit(href[5:]))
-            row.setText("<a href='open:%s' style='text-decoration:none'>%s</a>&nbsp;&nbsp;<span style='%s'>%s</span>"
-                        % (_esc(str(wav)), _esc(name), QUIET, at.strftime("%H:%M") if at else ""))
-            col.addWidget(row)
+                rows.append(lambda col, h=heading: (col.addSpacing(10), col.addWidget(_label(h or "Other", bold=True))))
+
+            def row(col, wav=wav, at=at):
+                link = _link(lambda href: self.opened.emit(href[5:]))
+                link.setText("<a href='open:%s' style='text-decoration:none'>%s</a>&nbsp;&nbsp;<span style='%s'>%s</span>"
+                             % (_esc(str(wav)), _esc(naming.recording_title(wav)[0]), QUIET, at.strftime("%H:%M") if at else ""))
+                col.addWidget(link)
+            rows.append(row)
         if day is None:
-            col.addWidget(_label("No recordings yet.", quiet=True))
-        col.addStretch(1)
-        self.scroll.setWidget(body)
+            rows.append(lambda col: col.addWidget(_label("No recordings yet.", quiet=True)))
+        self._fill(rows)
 
     def search(self):
-        """Exact matches at once; lines with the same meaning follow from the meaning thread."""
-        q = self.box.text()
-        self.hits, self.similar = self._tx.search_folder(self.folder, q), []
+        """Reads the folder on the search thread, so typing never waits for it; exact matches
+        show when it is done, and lines with the same meaning follow from the meaning thread."""
+        from . import naming
+        q, folder = self.box.text(), self.folder
         self.slow.stop()
+        if q.strip():
+            self.waiting.start()   # said only if it takes long enough to notice
         if not q.strip():
-            self.show_list()
-            return
+            self.looker.run(lambda: naming.by_time(folder), self._listed)
+        else:
+            def look():
+                hits = self._tx.search_folder(folder, q)
+                return hits, {h.wav: {i for i, _ in h.lines} for h in hits}   # for meaning: not on the window thread
+            self.looker.run(look, lambda found: self._found(q, *found))
+
+    def _searching(self):
+        if self.looker.busy and self.box.text().strip():
+            self.summary.setText(self._states.SEARCHING)
+            self.summary.show()
+
+    def _listed(self, recordings):
+        self.waiting.stop()
+        self.hits, self.similar = [], []
+        self.show_list(recordings)
+
+    def _found(self, q, hits, exact):
+        self.waiting.stop()
+        self.hits, self.similar = hits, []
         self.summary.show()
         self.hint.show()
         self.show_hits()
-        if q.strip():
-            self.slow.start()
-            from . import meaning
-            exact = {h.wav: {i for i, _ in h.lines} for h in self.hits}
-            folder = self.folder
+        self.slow.start()
+        from . import meaning
+        folder = self.folder
 
-            def look():
-                try:
-                    meaning.index_folder(folder)
-                    found = meaning.similar(meaning.shared_model(), folder, q, exact)
-                except Exception as e:   # offline the first time, or no model: exact only
-                    from . import log
-                    log.write("Search by meaning not available: %r" % e, "app")
-                    found = []
-                self.found_similar.emit(q, found)
-            meaning.submit(look)
+        def look():
+            try:
+                meaning.index_folder(folder)
+                found = meaning.similar(meaning.shared_model(), folder, q, exact)
+            except Exception as e:   # offline the first time, or no model: exact only
+                from . import log
+                log.write("Search by meaning not available: %r" % e, "app")
+                found = []
+            self.found_similar.emit(q, found)
+        meaning.submit(look)
 
     def _similar_arrived(self, q, found):
-        if q != self.box.text() or not q.strip():
+        if q != self.box.text() or not q.strip() or self.looker.busy:
             return   # typed on since
         self.slow.stop()
         self.similar = found
@@ -2318,43 +2369,43 @@ class RecordingsWindow(QWidget):
         total = sum(len(h.lines) for h in self.hits)
         more = sum(len(h.lines) for h in self.similar)
         self.summary.setText(self._states.search_summary(q, total, len(self.hits), more))
-        body = QWidget()
-        col = QVBoxLayout(body)
-        col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(2)
-        shown = 0
+        rows, shown = [], 0
 
-        def meeting(h, mark_words):
-            nonlocal shown
+        def heading(h):
             name, when = naming.recording_title(h.wav)
-            col.addSpacing(10)
-            col.addWidget(_label("%s %s %s" % (_esc(name), DOT, when.rsplit(",", 1)[0]) if when else _esc(name), bold=True))
-            for index, seg in h.lines[: self.MAX_LINES - shown]:
+            text = "%s %s %s" % (_esc(name), DOT, when.rsplit(",", 1)[0]) if when else _esc(name)
+            return lambda col: (col.addSpacing(10), col.addWidget(_label(text, bold=True)))
+
+        def line(h, index, seg, mark_words):
+            def add(col):
                 text = self._tx.mark(seg.text, q, *MARK) if mark_words else _esc(seg.text)
-                line = _Line(index, "<span style='%s'>%s</span>&nbsp;&nbsp;<b>%s</b>&nbsp;&nbsp;%s" % (
+                l = _Line(index, "<span style='%s'>%s</span>&nbsp;&nbsp;<b>%s</b>&nbsp;&nbsp;%s" % (
                     QUIET, self._states.short_time(seg.start, seg.start + 1), _esc(seg.speaker), text))
-                line.chosen.connect(lambda i, wav=str(h.wav): self.chosen.emit(wav, i, self.box.text()))
-                col.addWidget(line)
-                shown += 1
+                l.chosen.connect(lambda i, wav=str(h.wav): self.chosen.emit(wav, i, self.box.text()))
+                col.addWidget(l)
+            return add
 
         for h in self.hits:
             if shown >= self.MAX_LINES:
                 break
-            meeting(h, True)
+            rows.append(heading(h))
+            for index, seg in h.lines[: self.MAX_LINES - shown]:
+                rows.append(line(h, index, seg, True))
+                shown += 1
         if shown < total:
-            col.addSpacing(8)
-            col.addWidget(_label("And %d more lines. Add a word to narrow it down." % (total - shown), quiet=True))
+            rows.append(lambda col: (col.addSpacing(8), col.addWidget(_label(
+                "And %d more lines. Add a word to narrow it down." % (total - shown), quiet=True))))
         if self.similar:
-            col.addSpacing(16)
-            col.addWidget(_label(self._states.SIMILAR_HEADING, bold=True, size=1))
+            rows.append(lambda col: (col.addSpacing(16), col.addWidget(_label(self._states.SIMILAR_HEADING, bold=True, size=1))))
             shown = 0
             for h in self.similar:
-                meeting(h, False)
+                rows.append(heading(h))
+                for index, seg in h.lines[: self.MAX_LINES - shown]:
+                    rows.append(line(h, index, seg, False))
+                    shown += 1
         elif looking:
-            col.addSpacing(16)
-            col.addWidget(_label(self._states.SIMILAR_LOOKING, quiet=True))
-        col.addStretch(1)
-        self.scroll.setWidget(body)
+            rows.append(lambda col: (col.addSpacing(16), col.addWidget(_label(self._states.SIMILAR_LOOKING, quiet=True))))
+        self._fill(rows)
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape:

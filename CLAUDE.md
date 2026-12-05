@@ -22,6 +22,8 @@ was made and what it replaced. Do not reopen a decision there without a new reas
 - `states.py`: every word the panel, window and tray show, per state. Pure.
 - `windows.py`: Panel, Notice (the recording window), SettingsDialog, Welcome.
 - `appid.py`: Windows names the app's notifications Local Recorder (AppUserModelID).
+- `background.py`: `Latest`, slow work off the window thread (search, the call check).
+- `watchdog.py`: logs window-thread stalls over 0.25 s with where they happened.
 - `naming.py`, `wav.py`, `txqueue.py`, `settings.py`, `devices.py`, `instance.py`,
   `shortcut.py`, `paths.py`, `log.py`.
 - `localrecorder`: the launcher (bash; fetches uv, `uv sync`, runs the app).

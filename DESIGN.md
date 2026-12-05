@@ -443,6 +443,27 @@ selected and right-click Highlight (B), only after recording; a ✓ row under th
   Summary ready, opens the summary when clicked. Transcript ready shows only when no summary
   could be written. The recording window is on top only while a recording runs, as the panel.
 
+### 24. The window thread only draws and reacts (0.17.6)
+
+Measured on beta with 200 and 1,000 one-hour transcripts:
+- **Search all recordings held the window 1.3 s per keystroke** (5.4 s at 1,000): every
+  transcript read and matched, then 300 line widgets built, all on the window thread. Now
+  `background.Latest` runs the read and match on one thread and hands back only the latest
+  query's result; the list is drawn in 15 ms slices per turn of the event loop. The window
+  thread now spends under 30 ms per keystroke; a repeat search takes 30 to 130 ms.
+- **A full garbage collection paused every thread for 0.2 s** once the transcript cache held
+  a million objects (a thousand meetings). `gc.freeze()` after each load moves them out of
+  the collector's walk. A thread alone did not help: the collection holds the GIL.
+- **The 2-second call check** (two to three `pactl` calls, 1.5 s timeout each; the registry on
+  Windows) runs on its own thread; a poll that finds the last one still running is skipped.
+- **A watchdog** logs every window-thread stall over 0.25 s with where it was (the stack's
+  innermost app frames). Windows was not measured here: its log will say what to move next.
+  Left on the window thread for now, as each is short on Linux: Settings listing the sound
+  devices (0.12 s), opening a transcript (0.04 s), the start-up recovery scan.
+- **Waiting says what for** (option A of three, picked for Krug: plain words, no seconds
+  counter, no progress bar faking a known length). The panel says Loading the recorder...
+  instead of Starting...; a search not done in 0.3 s says Searching...
+
 ## Similar projects (researched 2026-12-02)
 
 | Project | Platforms | Capture | Speech | Take-away |

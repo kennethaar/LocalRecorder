@@ -10,6 +10,7 @@ LastUsedTimeStop = 0). It does not say who plays, so a call is a known call app 
 microphone. This is the Windows MeetingRecorder's Teams check, widened to other call apps.
 
 Also here: Start with the computer."""
+import functools
 import json
 import os
 import re
@@ -98,6 +99,7 @@ class CallWatch:
 
 
 # ------------------------------------------------------------------ reading the system
+@functools.cache   # asked every 2 s; pactl does not come or go while the app runs
 def available() -> bool:
     """Whether calls can be seen here: offer the setting only where it works."""
     if sys.platform == "win32":

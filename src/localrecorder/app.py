@@ -16,8 +16,10 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QS
 # used (warm() loads them in the background once the panel shows), so the panel shows at once.
 from . import APP_NAME, VERSION, announce, detect, instance, log, marks, naming, shortcut, states, transcript, update, wav
 from .paths import app_dir, log_path
+from .background import Latest
 from .settings import Settings
 from .txqueue import Queue
+from .watchdog import Watchdog
 from .transcribe import thread_count
 from .windows import Hidden, Notice, Panel, RecordingsWindow, SettingsDialog, TranscriptWindow, Welcome
 
@@ -152,8 +154,13 @@ class App(QObject):
 
         say("Started v%s (Python %s, Qt platform %s) from %s" % (VERSION, sys.version.split()[0], QGuiApplication.platformName(), Path(__file__).parent))
         self.recover()
+        self.watchdog = Watchdog(say)
+        self.watchdog.start()
+        self.heartbeat = QTimer(self, interval=100, timeout=self.watchdog.beat)
+        self.heartbeat.start()
         self.timer = QTimer(self, interval=200, timeout=self.tick)
         self.timer.start()
+        self.call_check = Latest("call check", self)
         self.call_timer = QTimer(self, interval=2000, timeout=self.detect_call)
         self.call_timer.start()
         self.queue.load()
@@ -695,10 +702,14 @@ class App(QObject):
         """Every 2 s. A call starting asks first, on the panel: Tell others, then They agreed:
         Record. When it ends, a question not answered goes away, and a recording started for it
         stops by itself a minute later unless Keep going."""
-        if not self.s.detect or not detect.available():
-            return
+        if not self.s.detect or self.call_check.busy or not detect.available():
+            return   # the last check still running (a stuck sound system): this poll is skipped
         mine = {os.getpid()} | ({self.cap.processId()} if self.cap is not None else set())
-        event = self.call.feed(detect.current_call(mine))
+        # Asking the sound system (pactl, the registry) can take seconds: off the window thread.
+        self.call_check.run(lambda: detect.current_call(mine), self.call_seen)
+
+    def call_seen(self, now):
+        event = self.call.feed(now)
         if event is None:
             return
         kind, app = event

@@ -210,41 +210,65 @@ class MeetingHits:
     lines: list   # [(line index in the transcript, Segment)]
 
 
-_cache: dict = {}   # .srt path -> (mtime, segments), so typing does not reread every file
+_cache: dict = {}   # .srt path -> (mtime, segments, folded lines, folded whole), so typing does not reread every file
 
 
-def _segments(srt: Path) -> list[Segment]:
+def _load(srt: Path):
+    """The transcript's lines, and the same case-folded (each line, and all in one string, so a
+    file without every word is skipped at once). None if it cannot be read."""
     try:
         mtime = srt.stat().st_mtime
     except OSError:
-        return []
+        return None
     hit = _cache.get(srt)
     if hit and hit[0] == mtime:
-        return hit[1]
+        return hit
     try:
         segs = parse_srt(srt.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         segs = []
-    _cache[srt] = (mtime, segs)
-    return segs
+    folded = [s.text.casefold() for s in segs]
+    hit = _cache[srt] = (mtime, segs, folded, "\n".join(folded))
+    return hit
+
+
+def _segments(srt: Path) -> list[Segment]:
+    hit = _load(srt)
+    return hit[1] if hit else []
 
 
 def search_folder(folder: Path, query: str) -> list[MeetingHits]:
     """Every transcript in the folder with lines that match, newest meeting first (file names
     start with the date and time)."""
-    if not _query_words(query):
+    words = _query_words(query)
+    if not words:
         return []
-    out = []
+    out, loaded = [], len(_cache)
     try:
         found_files = naming_recordings(folder)
     except OSError:
         return []
     for wav in sorted(found_files, key=lambda p: p.name, reverse=True):
-        srt = transcript_path(wav, "srt")
-        if not srt.exists():
+        if len(_cache) - loaded >= 50:
+            _freeze()
+            loaded = len(_cache)
+        hit = _load(transcript_path(wav, "srt"))
+        if hit is None:
             continue
-        segs = _segments(srt)
-        found = find(segs, query)
+        _, segs, folded, whole = hit
+        if not all(w in whole for w in words):
+            continue
+        found = [i for i, t in enumerate(folded) if all(w in t for w in words)]
         if found:
             out.append(MeetingHits(wav, [(i, segs[i]) for i in found]))
+    if len(_cache) != loaded:
+        _freeze()
     return out
+
+
+def _freeze():
+    """The cache is kept for the app's life: a thousand meetings are a million objects, and
+    every full garbage collection, which holds every thread, walked them all (0.2 s, the windows
+    frozen). Frozen, collections skip them."""
+    import gc
+    gc.freeze()

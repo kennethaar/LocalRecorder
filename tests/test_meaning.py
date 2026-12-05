@@ -122,7 +122,8 @@ def test_the_search_window_lists_similar_lines_under_their_own_heading(folder, m
     w = RecordingsWindow(path)
     w.box.setText("beach")
     w.search()
-    app.processEvents()
+    while w.busy:   # the folder is read on a thread
+        app.processEvents()
     texts = [l.text() for l in w.scroll.widget().findChildren(QLabel)]
     heading = texts.index("Similar")
     assert any("beach" in t for t in texts[:heading])                 # the exact match first

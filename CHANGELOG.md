@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.6 - 2026-12-06
+
+- Recordings: typing in the search box never holds the window. Transcripts are read on their own
+  thread, only the latest words typed are shown, and a long list is drawn a little at a time.
+- Search: a repeat search reads nothing again and skips meetings without every word at once.
+- Calls: asking the sound system whether a call is on runs off the window thread, so a slow or
+  stuck sound system no longer freezes the panel every 2 seconds.
+- Panel: says Loading the recorder... while the recorder loads, in place of Starting...
+- Recordings: a search that takes a moment says Searching... until the lines show.
+- Log: each time the window thread was busy for more than a quarter of a second, the log says
+  for how long and where, so Copy report shows what to make faster next.
+
 ## 0.17.5 - 2026-12-05
 
 - Recording: starts the instant you click They agreed: Record. The microphone and speakers open
