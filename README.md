@@ -5,25 +5,30 @@ you bookmarked. The whole transcript too. All made locally on your PC: no cloud,
 
 For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discord, and others.
 
-![The summary of a call beside its transcript](docs/summary.png)
-
 ## How to use
 
 1. Confirm you have informed the others you are recording. Join a call and a small panel asks:
-   click **Tell others** and paste the notice in the meeting chat. When they agree, click
-   **They agreed: Record**. Nothing records before that. Don't want to record? Click **×**.
+   click **Tell others**, and paste the notice in the meeting chat.
 
-   ![The panel asks first: Tell others, then They agreed: Record](docs/ask.png)
+   <img src="docs/ask.png" width="268" alt="The panel asks: Tell others">
 
-2. When the call is over, press **Stop**.
-3. A while later the summary opens: what the meeting was about, your to-dos, what you wait for
+2. When they agree, click **They agreed: Record**. Nothing records before that. Don't want to
+   record? Click **×**.
+
+   <img src="docs/agreed.png" width="431" alt="Then: They agreed: Record">
+
+3. While it records, **Bookmark** marks a moment you want to find again. When the call is over,
+   press **Stop**.
+
+   <img src="docs/panel.png" width="411" alt="The panel while recording: the time, Bookmark and Stop">
+
+4. A while later the summary opens: what the meeting was about, your to-dos, what you wait for
    from others, and your bookmarks. Tick off to-dos as you go. Click a time to hear the call from
    there.
 
-Not in a call app? Click **Tell others** on the panel, or press **Ctrl+Alt+R**, then **They agreed:
-Record**.
+   <img src="docs/summary.png" width="1120" alt="The summary of a call beside its transcript">
 
-![The panel while recording](docs/panel.png)
+Not in a call app? Click **Tell others** on the panel, or press **Ctrl+Alt+R**.
 
 - **Bookmark** (or Ctrl+Alt+M) marks a moment you want to find again.
 - **Copy as email** copies the summary and to-dos, ready to send. Its arrow can copy for

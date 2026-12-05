@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.2 - 2026-12-05
+
+- README: the pictures come in the order you meet them: the panel asking, They agreed,
+  recording, then the summary. Each step has its own picture.
+- README: the pictures are twice as sharp; docs/screenshots.py renders them at 2x whatever the
+  screen's scaling.
+
 ## 0.16.1 - 2026-12-05
 
 - Panel: two clicks record. The button is Tell others when not recording; it copies the notice,
