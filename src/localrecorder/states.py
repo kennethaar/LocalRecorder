@@ -142,9 +142,9 @@ def mark_tip(at: str, speaker: str, text: str, pressed: str) -> str:
     return tip
 
 
-def todo_tip(at: str, who: str, text: str, done: bool) -> str:
-    """Over a to-do's ✓ under the timeline: when, who and what."""
-    return "To do %s%s &nbsp;<b>%s:</b> %s" % (at, " · done" if done else "", who, text)
+def todo_tip(at: str, who: str, text: str, done: bool, waiting: bool = False) -> str:
+    """Over a to-do's ✓ or a waiting-for's ⧗ under the timeline: when, who and what."""
+    return "%s %s%s &nbsp;<b>%s:</b> %s" % ("Waiting for" if waiting else "To do", at, " · done" if done else "", who, text)
 
 
 TELL_NOTICE = ("I'm recording this meeting on my PC for my own notes. Nothing is uploaded or shared "

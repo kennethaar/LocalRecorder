@@ -411,7 +411,8 @@ picked B, the two steps:
 
 The maintainer asked (2026-12-05) to mark moments after the call too, with in and out points, and
 to see where the to-dos are on the timeline. Mockups picked: a Bookmark button by play (A), lines
-selected and right-click Highlight (B), only after recording; a ✓ row under the bar (B).
+selected and right-click Highlight (B), only after recording; a ✓ row under the bar (B), with a
+⧗ for each waiting-for in the same row (A, 0.17.1).
 
 - **A highlight is lines, not seconds.** It runs from its first line's start to its last line's
   end, so it always holds whole sentences; dragging an end on the bar snaps to another line's

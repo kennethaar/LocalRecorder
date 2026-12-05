@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.1 - 2026-12-05
+
+- Transcript: a green ⧗ under the timeline for each waiting-for, beside the to-dos' ✓; hover
+  says it, click plays it.
+
 ## 0.17.0 - 2026-12-05
 
 - Transcript: Bookmark beside the time bookmarks the line playing, after the call too.

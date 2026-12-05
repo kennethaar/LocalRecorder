@@ -66,6 +66,9 @@ def test_play_from_a_line_plays_both_sides_from_that_second(tmp_path):
     pl = Player(p, output=lambda: out)
     assert abs(pl.duration - 3.0) < 0.001
     pl.play(1.0)
+    begin = time.monotonic()   # its thread may start late while the whole suite runs
+    while not out.got and time.monotonic() - begin < 5:
+        time.sleep(0.01)
     time.sleep(0.3)
     pl.pause()
     first = out.got[0]

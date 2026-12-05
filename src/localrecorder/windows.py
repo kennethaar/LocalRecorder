@@ -1133,8 +1133,10 @@ class _MarkBar(QWidget):
 
 
 class _TodoBar(QWidget):
-    """Under the timeline: a green ✓ where each to-do was said, faint once ticked off. Hover:
-    the to-do. Click: its line in the transcript, playing from there (Todo B, 2026-12-05)."""
+    """Under the timeline: a green ✓ where each to-do was said and a ⧗ for each waiting-for,
+    faint once ticked off. Hover: what it is. Click: its line in the transcript, playing from
+    there (Todo B and Waiting A, 2026-12-05)."""
+    SIGN = {"todos": "✓", "waiting": "⧗"}
     HIT = 7
 
     def __init__(self, win):
@@ -1144,7 +1146,9 @@ class _TodoBar(QWidget):
         self.setMouseTracking(True)
 
     def items(self):
-        return (self.win.notes or {}).get("todos", [])
+        """The to-dos, then the waiting-fors, each with its kind."""
+        n = self.win.notes or {}
+        return [dict(t, kind=kind) for kind in ("todos", "waiting") for t in n.get(kind, [])]
 
     def x_of(self, seconds):
         from PySide6.QtCore import QPointF
@@ -1158,7 +1162,8 @@ class _TodoBar(QWidget):
 
     def tip(self, k):
         t, st = self.items()[k], self.win._states
-        return st.todo_tip(st.short_time(t["at"], self.win.player.duration), t["who"], t["text"], bool(t.get("done")))
+        return st.todo_tip(st.short_time(t["at"], self.win.player.duration), t["who"], t["text"], bool(t.get("done")),
+                           t["kind"] == "waiting")
 
     def paintEvent(self, e):
         from PySide6.QtGui import QColor, QPainter
@@ -1172,7 +1177,7 @@ class _TodoBar(QWidget):
             c.setAlpha(90 if t.get("done") else 255)
             p.setPen(c)
             x = round(self.x_of(t["at"]))
-            p.drawText(x - 6, 0, 12, self.height(), Qt.AlignmentFlag.AlignCenter, "✓")
+            p.drawText(x - 7, 0, 14, self.height(), Qt.AlignmentFlag.AlignCenter, self.SIGN[t["kind"]])
         p.end()
 
     def mouseMoveEvent(self, e):

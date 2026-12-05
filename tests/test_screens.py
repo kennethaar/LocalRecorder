@@ -796,3 +796,21 @@ def test_no_todos_no_tick_row():
     _app().processEvents()
     assert not w.todobar.isVisible()
     w.close()
+
+
+def test_waiting_fors_are_hourglasses_in_the_same_row_that_say_what_and_play_it():
+    """Waiting A, 2026-12-05: a ⧗ beside the to-dos' ✓ under the bar."""
+    from PySide6.QtCore import Qt
+    from test_marks import _mouse
+    waiting = [{"at": 3.0, "who": "Others", "text": "the contract from legal", "done": False}]
+    w, _, _ = _notes_window(dict(NOTES, todos=[], waiting=waiting))
+    w.show()
+    _app().processEvents()
+    bar = w.todobar
+    assert bar.isVisible()
+    assert "Waiting for" in bar.tip(0) and "the contract from legal" in bar.tip(0)
+    x = bar.x_of(3.0)
+    _mouse(bar, "press", x, 6, Qt.MouseButton.LeftButton)
+    _mouse(bar, "release", x, 6, Qt.MouseButton.NoButton)
+    assert w.player.played == [3.0]
+    w.close()
