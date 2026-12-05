@@ -2,6 +2,7 @@
 
     python -m localrecorder.notes <transcript.srt> <out.json> [--from-app] [--announce LANG]
     python -m localrecorder.notes --announce LANG [--from-app]
+    python -m localrecorder.notes --highlights <name.highlights> <transcript.srt> [--from-app]
 
 Runs llama.cpp's llama-server (its Vulkan build, so the graphics chip does the work; the CPU
 where there is none) with Qwen3-4B-Instruct-2507 (Q4_K_M). Both come down once, the first
@@ -10,10 +11,14 @@ Face. The server listens on this PC only. Progress goes to stdout, one JSON obje
 
     {"state": "Working", "part": 0-n, "parts": n, "download": ...}
     {"state": "Announce", "language": "sv", "text": ...}   (with --announce: the note in LANG)
+    {"state": "Highlight", "from": s, "to": s, "title": ...}   (with --highlights: one named)
     {"state": "Done"} / {"state": "Error", "detail": ...}
 
 --announce LANG also writes the Announce recording note in LANG (announce.py), from the
 English one, while the server is up: after the notes, or alone without a transcript.
+
+--highlights names each highlight the user made that has no name yet (marks.py), from its
+lines; it only says the names, and the app writes them into the file.
 
 The transcript is read in pieces of about 1,400 words. For each, the model lists topics,
 to-dos and waiting-fors, and copies the words each item comes from; an item whose words are
@@ -195,6 +200,30 @@ def _parse(reply):
     except ValueError:
         return None
     return d if isinstance(d, dict) else None
+
+
+NAME = ("You read a part of a meeting transcript that the user highlighted. Name what is talked about in it "
+        "in 3-6 words, in the transcript's language. Reply with the name only.")
+
+
+def name_highlights(segs, items, ask) -> list[tuple[float, float, str]]:
+    """(from, to, name) for each highlight that has no name yet, from the lines it covers."""
+    out = []
+    for h in items:
+        if h.get("title"):
+            continue
+        lines = [s for s in segs if s.start >= h["from"] - 0.05 and s.end <= h["to"] + 0.05]
+        if not lines:
+            continue
+        text = "\n".join("[%s] %s: %s" % (_hms(s.start), s.speaker, s.text) for s in lines)
+        words = text.split()
+        if len(words) > PIECE_WORDS:
+            text = " ".join(words[:PIECE_WORDS])
+        name = ask(NAME, text, 30).strip().splitlines()
+        name = name[0].strip().strip("\"'*").rstrip(".").strip() if name else ""
+        if name:
+            out.append((h["from"], h["to"], name[:80]))
+    return out
 
 
 def _ground(items, piece, kind, ask):
@@ -465,10 +494,14 @@ def main(argv=None):
     import threading
     from . import transcript
     args = list(argv or sys.argv[1:])
-    lang = None
+    lang = hl = None
     if "--announce" in args:
         i = args.index("--announce")
         lang = args[i + 1]
+        del args[i:i + 2]
+    if "--highlights" in args:
+        i = args.index("--highlights")
+        hl = args[i + 1]
         del args[i:i + 2]
     srt, out = ([a for a in args if not a.startswith("--")] + [None, None])[:2]
     begin = time.time()
@@ -485,12 +518,17 @@ def main(argv=None):
     try:
         keep_awake()
         segs = transcript.parse_srt(Path(srt).read_text(encoding="utf-8")) if srt else None
-        say("=== Notes for %s ===" % Path(srt).name if srt else "=== Announcement in %s ===" % lang)
+        say("=== %s for %s ===" % ("Highlight names" if hl else "Notes", Path(srt).name) if srt else "=== Announcement in %s ===" % lang)
         emit(state="Working", part=0, parts=0)
         exe, model = get_llama(), get_model()
         emit(state="Working", part=0, parts=0)
         server = Server(exe, model)
-        if srt:
+        if srt and hl:
+            from . import marks
+            for start, end, title in name_highlights(segs, marks.read_highlights(hl), server.ask):
+                emit(state="Highlight", title=title, **{"from": start, "to": end})
+            say("Highlights named in %.0f s" % (time.time() - begin))
+        elif srt:
             n = analyse(segs, server.ask, lambda part, parts: emit(state="Working", part=part, parts=parts))
             n["model"] = MODEL_FILE
             Path(out).write_text(json.dumps(n, ensure_ascii=False), encoding="utf-8")

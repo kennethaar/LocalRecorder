@@ -194,7 +194,7 @@ def _settings(monkeypatch, **kw):
     _app()
     s = Settings.load()
     s.only_me = kw.get("only_me", False)
-    return SettingsDialog(s, keys_work=kw.get("keys_work", True))
+    return SettingsDialog(s, recording=kw.get("recording", False), keys_work=kw.get("keys_work", True))
 
 
 def test_settings_opens_the_recordings_folder(monkeypatch):
@@ -215,17 +215,79 @@ def _menu_of(tmp_path, state="Idle"):
     _app()
     told = []
     fake = SimpleNamespace(menu=QMenu(), s=SimpleNamespace(folder=str(tmp_path)), state=state, tx_state="",
-                           tx_step=0, tx_percent=0, toggle=lambda: None, open_search=lambda: None,
-                           settings=lambda: None, help=lambda: None, quit=lambda: None, uninstall=lambda: None,
+                           tx_step=0, tx_percent=0, toggle=lambda: None,
+                           settings=lambda: None, help=lambda: None, quit=lambda: None, open_recordings=lambda: None,
                            rename=lambda wav: None, tell_others=lambda: told.append(1))
     App.build_menu(fake)
     return fake.menu, told
 
 
-def test_the_recordings_menu_lists_recordings_only(tmp_path):
+def test_the_menu_opens_one_recordings_window_and_has_no_uninstall(tmp_path):
+    """Search and the Recordings list are one window; Uninstall is in Settings (2026-12-05)."""
     menu, _ = _menu_of(tmp_path)
-    rec, = [a.menu() for a in menu.actions() if a.text() == "Recordings"]
-    assert not any("folder" in a.text().lower() for a in rec.actions())
+    texts = [a.text() for a in menu.actions()]
+    assert "Recordings..." in texts
+    assert not any(a.menu() for a in menu.actions())
+    assert "Search..." not in texts and "Uninstall..." not in texts
+
+
+def test_settings_ends_with_remove_the_app(monkeypatch):
+    from PySide6.QtWidgets import QPushButton
+    d = _settings(monkeypatch)
+    asked = []
+    d.uninstall.connect(lambda: asked.append(1))
+    texts = _texts(d)
+    assert texts.index("Remove the app") > texts.index("If something goes wrong")
+    [b for b in d.findChildren(QPushButton) if b.text() == "Uninstall..."][0].click()
+    assert asked == [1]
+    d.reject()
+
+
+def test_settings_offers_no_uninstall_while_recording(monkeypatch):
+    d = _settings(monkeypatch, recording=True)
+    assert "Uninstall..." not in _texts(d) and "Remove the app" not in _texts(d)
+    d.reject()
+
+
+def _recording(folder, stamp, name, text=""):
+    wav = folder / ("%s - %s - 1234ABCD.wav" % (stamp, name))
+    wav.write_bytes(b"")
+    if text:
+        srt = "1\n00:00:01,000 --> 00:00:03,000\nMe: %s\n" % text
+        wav.with_suffix(".srt").write_text(srt, encoding="utf-8")
+        wav.with_suffix(".txt").write_text(text, encoding="utf-8")
+    return wav
+
+
+def test_the_recordings_window_lists_recordings_by_day_and_opens_one(tmp_path):
+    import datetime
+    from localrecorder.windows import RecordingsWindow
+    _app()
+    today = datetime.datetime.now().strftime("%Y-%m-%d")
+    new = _recording(tmp_path, today + " 140000", "Weekly sync")
+    _recording(tmp_path, "2026-11-03 103000", "Kari one to one")
+    w = RecordingsWindow(tmp_path)
+    opened = []
+    w.opened.connect(opened.append)
+    texts = _texts(w)
+    nov = [k for k, t in enumerate(texts) if t.startswith("Tuesday 3 November")]
+    assert nov and texts.index("Today") < nov[0]
+    assert any("Weekly sync" in t and "14:00" in t for t in texts)
+    _click(w.scroll, "open:%s" % new)
+    assert opened == [str(new)]
+    w.close()
+
+
+def test_typing_in_the_recordings_window_shows_the_lines_found(tmp_path):
+    from localrecorder.windows import RecordingsWindow
+    _app()
+    _recording(tmp_path, "2026-11-03 103000", "Kari one to one", "The budget is late.")
+    w = RecordingsWindow(tmp_path)
+    w.box.setText("budget")
+    w.search()
+    texts = _texts(w)
+    assert any("budget" in t for t in texts) and "Tuesday 3 November" not in texts
+    w.close()
 
 
 def test_the_menu_offers_copy_notice_while_recording_and_before(tmp_path):
@@ -577,9 +639,9 @@ def test_the_notes_show_progress_until_the_notes_arrive():
 
 def test_every_window_is_titled_local_recorder(monkeypatch):
     from PySide6.QtWidgets import QMenu
-    from localrecorder.windows import Notice, Panel, SearchWindow, Welcome
+    from localrecorder.windows import Notice, Panel, RecordingsWindow, Welcome
     w, _, _ = _notes_window(NOTES)
-    windows = [w, Panel(menu=QMenu()), Notice(), Welcome("Ctrl+Alt+R"), SearchWindow("."), _settings(monkeypatch)]
+    windows = [w, Panel(menu=QMenu()), Notice(), Welcome("Ctrl+Alt+R"), RecordingsWindow("."), _settings(monkeypatch)]
     assert [x.windowTitle() for x in windows] == ["Local Recorder"] * len(windows)
     for x in windows:
         x.close()
@@ -694,3 +756,43 @@ def test_hidden_says_where_the_app_went():
     h.show_near_tray()
     assert any("tray" in t for t in _texts(h))
     h.close()
+
+
+def test_recording_window_opens_by_the_tray_wherever_the_panel_was():
+    """It opened where the panel was, which may be the middle of the screen (2026-12-05)."""
+    from PySide6.QtGui import QGuiApplication
+    from localrecorder.windows import Notice
+    app = _app()
+    screen = QGuiApplication.primaryScreen().availableGeometry()
+    w = Notice()
+    w.show_view("Recording saved", "Recording", "Saturday", True, "Transcribe")
+    w.show_near_tray()
+    app.processEvents()
+    f = w.frameGeometry()
+    assert _inside(w)
+    assert screen.right() - f.right() < 40 and screen.bottom() - f.bottom() < 40, f.getRect()
+
+
+def test_todos_are_ticks_under_the_timeline_that_say_what_and_play_it():
+    """Todo B, 2026-12-05: a ✓ under the bar where each to-do was said; hover says it, click plays."""
+    from PySide6.QtCore import Qt
+    from test_marks import _mouse
+    w, _, _ = _notes_window(NOTES)
+    w.show()
+    _app().processEvents()
+    bar = w.todobar
+    assert bar.isVisible() and _on_screen(w, bar).y() > _on_screen(w, w.slider).y()
+    assert "To do" in bar.tip(0) and "send a breakdown by Friday" in bar.tip(0)
+    x = bar.x_of(0.0)
+    _mouse(bar, "press", x, 6, Qt.MouseButton.LeftButton)
+    _mouse(bar, "release", x, 6, Qt.MouseButton.NoButton)
+    assert w.player.played == [0.0]
+    w.close()
+
+
+def test_no_todos_no_tick_row():
+    w, _, _ = _notes_window(dict(NOTES, todos=[]))
+    w.show()
+    _app().processEvents()
+    assert not w.todobar.isVisible()
+    w.close()

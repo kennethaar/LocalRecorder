@@ -71,13 +71,13 @@ def rename_recording(wav: Path, title: str) -> Path | None:
     new = wav.with_name("%s - %s - %s%s%s" % (m.group(1), clean_title(title), m.group(2), m.group(3), wav.suffix))
     if new == wav:
         return wav
-    if new.exists() or any(transcript_path(new, e).exists() for e in ("txt", "srt", "marks", "notes")):
+    if new.exists() or any(transcript_path(new, e).exists() for e in ("txt", "srt", "marks", "highlights", "notes")):
         return None
     try:
         wav.rename(new)
     except OSError:
         return None
-    for e in ("txt", "srt", "marks", "notes"):
+    for e in ("txt", "srt", "marks", "highlights", "notes"):
         if transcript_path(wav, e).exists():
             try:
                 transcript_path(wav, e).rename(transcript_path(new, e))
@@ -98,3 +98,22 @@ def recent_recordings(folder: Path, count: int = 10) -> list[Path]:
     except OSError:
         return []
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:count]
+
+
+def recorded_at(wav: Path) -> datetime.datetime | None:
+    """When it was recorded, from its name; None for a name this app did not give."""
+    m = _NAME.match(_KIND.sub("", Path(wav).stem))
+    try:
+        return datetime.datetime(*(int(m.group(i)) for i in range(1, 7))) if m else None
+    except ValueError:
+        return None
+
+
+def by_time(folder: Path) -> list[tuple[Path, datetime.datetime | None]]:
+    """Every recording with when it was made, newest first; those without a time last."""
+    try:
+        files = recordings(folder)
+    except OSError:
+        return []
+    timed = [(p, recorded_at(p)) for p in files]
+    return sorted(timed, key=lambda x: (x[1] is not None, x[1] or datetime.datetime.min, x[0].name), reverse=True)

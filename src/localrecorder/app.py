@@ -19,7 +19,7 @@ from .paths import app_dir, log_path
 from .settings import Settings
 from .txqueue import Queue
 from .transcribe import thread_count
-from .windows import Hidden, Notice, Panel, SearchWindow, SettingsDialog, TranscriptWindow, Welcome
+from .windows import Hidden, Notice, Panel, RecordingsWindow, SettingsDialog, TranscriptWindow, Welcome
 
 
 def say(text):
@@ -92,6 +92,9 @@ class App(QObject):
         self.nt_failed = {}         # wav -> why its summary could not be written
         self.nt_out = app_dir() / "notes.json"
         self.an = None              # Write it with local AI, from Settings: the note in one language
+        self.hl = None              # the local AI naming a recording's new highlights
+        self.hl_wav = ""
+        self.hl_waiting = []
         self.an_lang = ""
         self.settings_dialog = None
         self.shrinking = None       # the helper turning a transcribed WAV into an M4A
@@ -221,6 +224,7 @@ class App(QObject):
         d.copy_report.connect(self.copy_report)
         d.restart.connect(self.restart)
         d.change_shortcut.connect(lambda: shortcut.open_settings(self.s.shortcut))
+        d.uninstall.connect(lambda: (d.reject(), QTimer.singleShot(0, self.uninstall)))
         accepted = d.exec()
         self.settings_dialog = None
         if accepted:
@@ -468,10 +472,9 @@ class App(QObject):
         self.phase = ""
         self.panel.set_recording(False)
         self.show_state()
-        x, y = self.panel.x(), self.panel.y()
         if not (nxt or again) and self.panel.isVisible():
             self.panel.hide()
-        self.open_notice(str(path), x, y, note)
+        self.open_notice(str(path), note)
         QTimer.singleShot(100, lambda p=str(path): self.start_checked(p, auto=True))
         if nxt or again:
             say("The file is full: the session goes on in a new part" if nxt else
@@ -541,6 +544,9 @@ class App(QObject):
         if self.nt_wav == wav:
             self.nt_wav = str(new)
         self.nt_waiting = [str(new) if w == wav else w for w in self.nt_waiting]
+        self.hl_waiting = [str(new) if w == wav else w for w in self.hl_waiting]
+        if self.hl_wav == wav:
+            self.hl_wav = str(new)
         if wav in self.nt_failed:
             self.nt_failed[str(new)] = self.nt_failed.pop(wav)
         self.queue.waiting = [str(new) if w == wav else w for w in self.queue.waiting]
@@ -644,8 +650,11 @@ class App(QObject):
             self.show_state()
         if self.tx_state == "Working" and self.notice.isVisible() and self.notice_wav == self.tx_wav:
             self.update_notice()
-        if self.nt is None and self.nt_waiting and self.state == "Ready" and self.tx_state != "Working":
+        free = self.nt is None and self.hl is None and self.an is None   # one local AI at a time
+        if free and self.nt_waiting and self.state == "Ready" and self.tx_state != "Working":
             self.start_notes(self.nt_waiting.pop(0))
+        elif free and self.hl_waiting and self.state == "Ready" and self.tx_state != "Working":
+            self.start_naming(self.hl_waiting.pop(0))
 
     def show_state(self):
         if self.state == "Asking":
@@ -713,15 +722,17 @@ class App(QObject):
             return "failed"
         return "ready" if naming.transcript_path(Path(wav), "txt").exists() else ""
 
-    def open_notice(self, wav, x=-1, y=-1, note=""):
-        """The recording window; for a recording with a transcript, the transcript window."""
+    def open_notice(self, wav, note=""):
+        """The recording window, by the tray; for a recording with a transcript, the transcript
+        window."""
         if self.notice_tx(wav) == "ready":
             self.open_player(wav)
             return
         self.notice_wav = wav
         self.notice_note = note
         self.update_notice()
-        self.notice.show_at(x, y) if x >= 0 else self.notice.show_at(self.s.x, self.s.y)
+        self.notice.show_near_tray()
+        QTimer.singleShot(0, lambda: say("Recording window shown"))   # after it is drawn: times a slow show
 
     def update_notice(self):
         wav = self.notice_wav
@@ -774,11 +785,13 @@ class App(QObject):
             self.start_checked(wav)
         self.update_notice()
 
-    def open_search(self):
-        win = getattr(self, "search_window", None)
+    def open_recordings(self):
+        """Every recording, and search across their transcripts: one window."""
+        win = getattr(self, "recordings_window", None)
         if win is None:
-            win = self.search_window = SearchWindow(Path(self.s.folder))
+            win = self.recordings_window = RecordingsWindow(Path(self.s.folder))
             win.chosen.connect(lambda wav, i, q: self.open_player(wav, q, i))
+            win.opened.connect(self.open_notice)
         win.folder = Path(self.s.folder)
         win.search()   # new transcripts since it was last open
         win.show()
@@ -820,7 +833,9 @@ class App(QObject):
                                lambda seconds: self.save_marks(win.wav, seconds), notes=notes.read(wav),
                                notes_status=self.notes_state(wav), save_notes=lambda n: self.keep_notes(win.wav, n),
                                write_notes=lambda: self.queue_notes(win.wav), notes_format=self.s.notes_format,
-                               save_format=self.keep_format)
+                               save_format=self.keep_format, highlights=marks.read_highlights(wav),
+                               save_highlights=lambda items: self.save_highlights(win.wav, items),
+                               name_highlights=lambda: self.queue_naming(win.wav))
         win.wav = wav
         self.players[wav] = win
         self.show_notes(wav)
@@ -1034,7 +1049,7 @@ class App(QObject):
     def write_note(self, lang):
         """Write it with local AI, in Settings. One local AI at a time: not while a summary is written."""
         d = self.settings_dialog
-        if self.nt is not None or self.an is not None:
+        if self.nt is not None or self.an is not None or self.hl is not None:
             if d is not None:
                 d.writing(lang, True, "Busy with a summary")
                 QTimer.singleShot(3000, lambda: self.settings_dialog and self.settings_dialog.writing(lang, False))
@@ -1069,14 +1084,67 @@ class App(QObject):
         if self.settings_dialog is not None:
             self.settings_dialog.writing(self.an_lang, False)
 
+    # ------------------------------------------------------------ naming highlights
+    def queue_naming(self, wav):
+        """A highlight was made: the local AI names it when the app is free."""
+        if wav not in self.hl_waiting and naming.transcript_path(Path(wav), "srt").exists():
+            self.hl_waiting.append(wav)
+            say("Highlight names wait: %s" % wav)
+
+    def start_naming(self, wav):
+        self.hl_wav = wav
+        say("Highlight names %s" % wav)
+        self.hl = QProcess(self)
+        self.hl.readyReadStandardOutput.connect(self.naming_output)
+        self.hl.finished.connect(self.naming_finished)
+        self.hl.start(child_python()[0], child_python()[1:] + ["localrecorder.notes", "--highlights",
+                      str(marks.highlights_path(wav)), str(naming.transcript_path(Path(wav), "srt")), "--from-app"])
+
+    def naming_output(self):
+        while self.hl is not None and self.hl.canReadLine():
+            try:
+                msg = json.loads(bytes(self.hl.readLine()).decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if msg.get("state") == "Highlight":
+                try:
+                    if marks.set_highlight_title(self.hl_wav, msg["from"], msg["to"], msg.get("title", "")):
+                        say("Highlight named: %s" % msg.get("title", ""))
+                except (OSError, KeyError) as e:
+                    say("Could not keep a highlight's name: %r" % e)
+                same = Path(self.hl_wav).with_suffix("")   # the window may have the M4A by now
+                for win in self.players.values():
+                    if Path(win.wav).with_suffix("") == same and win.isVisible():
+                        win.set_highlights(marks.read_highlights(win.wav))
+            elif msg.get("state") == "Error":
+                say("Highlight names failed: %s" % msg.get("detail", ""))
+
+    def naming_finished(self, _code, _status):
+        self.naming_output()
+        proc, self.hl = self.hl, None
+        if proc is not None:
+            err = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
+            if err:
+                say("Notes helper said: " + err[-3000:])
+            proc.deleteLater()
+
+    def save_highlights(self, wav, items):
+        try:
+            marks.write_highlights(wav, items)
+            say("Highlights: %s" % ", ".join("%.1f-%.1f" % (h["from"], h["to"]) for h in items))
+        except OSError as e:
+            say("Could not save the highlights: %s" % e)
+
     def stop_notes(self):
         """At exit: its stdin closes, so it stops llama-server before it goes."""
-        an, self.an = self.an, None
-        if an is not None:
-            an.finished.disconnect()
-            an.closeWriteChannel()
-            if not an.waitForFinished(5000):
-                an.kill()
+        for name in ("an", "hl"):
+            an = getattr(self, name)
+            setattr(self, name, None)
+            if an is not None:
+                an.finished.disconnect()
+                an.closeWriteChannel()
+                if not an.waitForFinished(5000):
+                    an.kill()
         proc, self.nt = self.nt, None
         if proc is not None:
             proc.finished.disconnect()
@@ -1123,6 +1191,7 @@ class App(QObject):
         if self.tx_state == "Working":
             used.add(self.tx_wav)
         used |= set(self.nt_waiting) | ({self.nt_wav} if self.nt is not None else set())
+        used |= set(self.hl_waiting) | ({self.hl_wav} if self.hl is not None else set())
         return used
 
     def shrink_next(self):
@@ -1194,19 +1263,10 @@ class App(QObject):
         if recording:   # the name is given when it is saved
             m.addAction("Rename recording...", lambda: self.rename(None))
         m.addAction(states.COPY_NOTICE, self.tell_others)   # again, while recording or before a call
-        m.addAction("Search...", self.open_search)
-        rec = m.addMenu("Recordings")
-        for p in naming.recent_recordings(Path(self.s.folder)):
-            name, when = naming.recording_title(p)
-            rec.addAction(("%s  %s  %s" % (name, "·", when.split(",")[-1].strip())) if when else name,
-                          lambda p=str(p): self.open_notice(p))
-        if not rec.actions():
-            rec.addAction("No recordings yet").setEnabled(False)
+        m.addAction("Recordings...", self.open_recordings)
         m.addSeparator()
         m.addAction("Settings", self.settings)
         m.addAction("Help", self.help)
-        if self.state not in ("Recording", "Starting", "Saving"):
-            m.addAction("Uninstall...", self.uninstall)
         m.addAction("Exit", self.quit)
 
     def tray_click(self, reason):

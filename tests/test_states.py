@@ -111,7 +111,7 @@ def test_help_then_says_how_in_three_rows_each_thing_once():
     assert [text.index(r + " ") for r in rows] == sorted(text.index(r + " ") for r in rows)
     assert "Ask first" not in text and "Copy notice" not in text   # the menu says it (Krug, 2026-12-05)
     assert text.count("They agreed") == 1 and text.count("Tell others") == 1 and text.count("to-dos") == 1
-    assert "Search" in text and "Bookmark" in text
+    assert "Recordings" in text and "Bookmark" in text and "Search" not in text   # one window (2026-12-05)
     assert "Announce recording" not in text and "They agreed: Record" in text and "Tell others" in text
     assert "Tell the others" not in text and "Mark this" not in text
     assert len(text.split()) < 110     # short: it was over 200 words

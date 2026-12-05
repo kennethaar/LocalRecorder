@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.17.0 - 2026-12-05
+
+- Transcript: Bookmark beside the time bookmarks the line playing, after the call too.
+  Right-click a bookmark row: Remove bookmark.
+- Transcript: select lines, right-click, Highlight. The lines turn amber, an amber band shows on
+  the timeline (drag an end to move it a line), and the local AI names what was talked about.
+  Highlights are listed in the notes; Remove highlight is on the right-click menu.
+- Transcript: a green ✓ under the timeline for each to-do; hover says it, click plays it.
+- Recordings: one window lists every recording by day, and typing searches all transcripts.
+  The menu's Search and Recordings submenu are gone.
+- Settings: Uninstall moved here, at the bottom under Remove the app; not while recording.
+
+## 0.16.5 - 2026-12-05
+
+- Recording window: opens in the corner by the tray, not where the panel was, which could be
+  the middle of the screen.
+- Log: says when the recording window has shown, so a slow one can be timed.
+
 ## 0.16.4 - 2026-12-05
 
 - Recording window: opens inside the screen; it showed below the edge for a moment and then

@@ -134,17 +134,3 @@ def test_the_dialog_moves_to_the_trash_and_keeps_the_recordings(monkeypatch):
     assert not d.findChildren(QCheckBox)                    # no models on this PC: no choice
     assert "Moves the app and its settings to the Trash." in [w.text() for w in d.findChildren(QLabel)]
     d.reject()
-
-
-def test_the_menu_offers_uninstall_only_when_not_recording(tmp_path):
-    from types import SimpleNamespace
-    from PySide6.QtWidgets import QApplication, QMenu
-    from localrecorder.app import App
-    QApplication.instance() or QApplication([])
-    for state, offered in (("Idle", True), ("Recording", False)):
-        fake = SimpleNamespace(menu=QMenu(), s=SimpleNamespace(folder=str(tmp_path)), state=state, tx_state="",
-                               tx_step=0, tx_percent=0, toggle=lambda: None, open_search=lambda: None,
-                               settings=lambda: None, help=lambda: None, quit=lambda: None,
-                               uninstall=lambda: None, rename=lambda w: None, tell_others=lambda: None)
-        App.build_menu(fake)
-        assert ("Uninstall..." in [a.text() for a in fake.menu.actions()]) == offered

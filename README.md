@@ -23,7 +23,7 @@ For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discor
    <img src="docs/panel.png" width="411" alt="The panel while recording: the time, Bookmark and Stop">
 
 4. A while later the summary opens. Tick off to-dos as you go. Click a time to hear the call
-   from there.
+   from there. Select lines and right-click **Highlight** to keep a part; the app names it.
 
    <img src="docs/summary.png" width="1120" alt="The summary of a call beside its transcript">
 
@@ -31,8 +31,8 @@ Not in a call app? Click **Tell others** on the panel, or press **Ctrl+Alt+R**.
 
 - **Copy as email** copies the summary and to-dos, ready to send. Its arrow can copy for
   GroupToDo, Logseq or Obsidian instead.
-- **Search** in the menu finds words in all your calls, and lines that mean the same:
-  *doctor* finds "emails from the hospital", in any language.
+- **Recordings** in the menu lists your calls. Type to find words in all of them, and lines that
+  mean the same: *doctor* finds "emails from the hospital", in any language.
 - **Copy transcript** copies every word of the call.
 - Wrong microphone or speakers, or the notice in another language? **Settings**.
 
@@ -73,7 +73,7 @@ from your calls.
 
 ## Uninstall
 
-Choose **Uninstall...** in the app's menu. The app moves to the Recycle Bin (the Trash on Linux),
+Open **Settings**, then **Uninstall...** at the bottom. The app moves to the Recycle Bin (the Trash on Linux),
 so you can still get it back. Your recordings stay where they are.
 
 ## Coming later

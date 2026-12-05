@@ -407,6 +407,26 @@ picked B, the two steps:
 - **The tagline follows it:** "Your calls, summarized and written down. On your PC only."
   "Unless you share it" was cut (Krug): nobody wonders about it.
 
+### 23. Highlights named by the local AI; one Recordings window (0.17.0)
+
+The maintainer asked (2026-12-05) to mark moments after the call too, with in and out points, and
+to see where the to-dos are on the timeline. Mockups picked: a Bookmark button by play (A), lines
+selected and right-click Highlight (B), only after recording; a ✓ row under the bar (B).
+
+- **A highlight is lines, not seconds.** It runs from its first line's start to its last line's
+  end, so it always holds whole sentences; dragging an end on the bar snaps to another line's
+  start or end. `<name>.highlights` (JSON) sits beside the recording and follows a rename, as
+  `.marks` does. Overlapping highlights join.
+- **The AI names it, the app writes it.** The notes helper's `--highlights` mode asks the same
+  local model for a 3 to 6 word name per new highlight and only prints it; the app writes the
+  name into the file if that highlight is still there unchanged. A highlight moved or removed
+  meanwhile is left alone. One local AI job at a time: summaries first.
+- **Recordings and Search are one window (A).** No words typed: every recording under its day.
+  Words: the hits, as Search showed them. The tray menu lost its Recordings submenu and Search.
+- **Uninstall moved into Settings (B)**, its own last section, hidden while recording.
+- **The recording window opens by the tray (0.16.5)**, not where the panel was: that could be the
+  middle of the screen.
+
 ## Similar projects (researched 2026-12-02)
 
 | Project | Platforms | Capture | Speech | Take-away |

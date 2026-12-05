@@ -142,6 +142,11 @@ def mark_tip(at: str, speaker: str, text: str, pressed: str) -> str:
     return tip
 
 
+def todo_tip(at: str, who: str, text: str, done: bool) -> str:
+    """Over a to-do's ✓ under the timeline: when, who and what."""
+    return "To do %s%s &nbsp;<b>%s:</b> %s" % (at, " · done" if done else "", who, text)
+
+
 TELL_NOTICE = ("I'm recording this meeting on my PC for my own notes. Nothing is uploaded or shared "
                "with external services as I only use local AI for transcription. Tell me if you'd "
                "rather I didn't.")
@@ -172,6 +177,18 @@ def match_count(index: int, total: int, query: str) -> str:
     if not total:
         return "No match"
     return "%d of %d" % (index + 1, total)
+
+
+def day_heading(day, today=None) -> str:
+    """Above the recordings of one day: Today, Yesterday, or the date (with the year if not this one)."""
+    import datetime
+    today = today or datetime.date.today()
+    if day == today:
+        return "Today"
+    if day == today - datetime.timedelta(days=1):
+        return "Yesterday"
+    text = day.strftime("%A %d %B").replace(" 0", " ", 1)
+    return text if day.year == today.year else "%s %d" % (text, day.year)
 
 
 def search_summary(query: str, lines: int, meetings: int, similar: int = 0) -> str:
@@ -221,6 +238,13 @@ HIDE_TIP = "Hide. It keeps running in the tray (^ by the clock). Click the red d
 HIDDEN_NOTE = "Still running in the tray.\nClick the red dot (^ by the clock) to bring it back."
 
 BOOKMARKS_HEADING = "Bookmarks"
+HIGHLIGHTS_HEADING = "Highlights"
+NAMING = "Naming..."   # a highlight the local AI has not named yet
+
+
+def highlight_tip(start: str, end: str, title: str) -> str:
+    """Over a highlight on the timeline: where it is and what the AI named it."""
+    return "Highlight %s–%s &nbsp;<b>%s</b>" % (start, end, title or NAMING)
 SUMMARIZE_AGAIN = ("Summarize again", "Write a new summary and to-dos? They replace the ones you have now, ticks too.")
 
 
@@ -276,7 +300,7 @@ def help_html(version: str, shortcut: str) -> str:
     # is in the menu and says what it does.
     rows = (("Record", "Join a call: <b>Tell others</b>, then <b>They agreed: Record</b>." + record),
             ("Read", "The summary opens when it is ready. Click a line to hear it."),
-            ("Find", "<b>Bookmark</b>%s keeps a moment. <b>Search</b> finds words in every call." % mark))
+            ("Find", "<b>Bookmark</b>%s keeps a moment. <b>Recordings</b> finds words in every call." % mark))
     return ("<b>Local Recorder %s</b><p><b>%s.</b><br>%s</p><table cellspacing='4'>%s</table>"
             % (version, title[0] + title[1:].lower().replace(" pc", " PC"), " ".join(body),
                "".join("<tr><td><b>%s</b>&nbsp;&nbsp;</td><td>%s</td></tr>" % r for r in rows)))

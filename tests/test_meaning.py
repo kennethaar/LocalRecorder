@@ -114,12 +114,12 @@ def test_the_real_model_links_doctor_to_hospital(folder):
 def test_the_search_window_lists_similar_lines_under_their_own_heading(folder, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QLabel
-    from localrecorder.windows import SearchWindow
+    from localrecorder.windows import RecordingsWindow
     app = QApplication.instance() or QApplication([])
     path, old, new = folder
     monkeypatch.setattr(meaning, "shared_model", lambda: FakeModel())
     monkeypatch.setattr(meaning, "submit", lambda fn: fn())          # at once, for the test
-    w = SearchWindow(path)
+    w = RecordingsWindow(path)
     w.box.setText("beach")
     w.search()
     app.processEvents()
