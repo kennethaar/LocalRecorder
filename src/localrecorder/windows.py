@@ -339,8 +339,22 @@ class Panel(Floating):
             row.addWidget(w)
         row.addStretch(1)
         row.addSpacing(12)
-        for w in (self.bookmark, self.second, self.button, self.no, self.more, self.hide_button):
+        for w in (self.bookmark, self.second, self.button, self.no, self.more):
             row.addWidget(w)
+        if self.frameless:
+            # No title bar, so a title line of its own, with Hide on it (Panel C, 2026-12-05).
+            # As high as Hide, so the panel keeps its size when Hide goes while recording.
+            title = QHBoxLayout()
+            title.addWidget(_label(APP_NAME, quiet=True, wrap=False))
+            title.addStretch(1)
+            title.addWidget(self.hide_button)
+            holder = QWidget()
+            holder.setLayout(title)
+            title.setContentsMargins(0, 0, 0, 0)
+            holder.setMinimumHeight(self.hide_button.sizeHint().height())
+            self.box.addWidget(holder)
+        else:
+            row.addWidget(self.hide_button)
         self.box.addLayout(row)
         self.on, self.only_me, self.marks = False, False, 0
         self.keys = ("", "")

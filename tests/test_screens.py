@@ -403,7 +403,7 @@ def test_the_panel_while_recording_has_meters_bookmark_and_stop():
     p, _ = _panel()
     p.set_recording(True)
     texts = _show(p, states.recording_lines("00:23:41", ""))
-    assert [t for t in texts if t] == ["00:23:41", "Others", "Me", "Bookmark", "Stop", "⋯"]
+    assert [t for t in texts if t] == ["Local Recorder", "00:23:41", "Others", "Me", "Bookmark", "Stop", "⋯"]
     p.set_marks(1)
     assert "Bookmark \u00b7 1" in _texts(p)
 
@@ -747,6 +747,23 @@ def test_with_a_tray_the_panel_has_no_close_button_but_hide():
     p.set_recording(True)
     p.show_lines(__import__("localrecorder.states", fromlist=["x"]).recording_lines("00:00:05", ""))
     assert not hide.isVisibleTo(p)   # never hidden while recording
+
+
+def test_panel_without_title_bar_shows_the_app_name_above_with_hide_beside_it():
+    """Frameless, it had no title (2026-12-05). Panel C: a title line, Hide on it."""
+    from localrecorder.windows import APP_NAME
+    app = _app()
+    p, _ = _panel()
+    p.show_at(100, 100)
+    app.processEvents()
+    assert APP_NAME in _texts(p)
+    title = next(w for w in p.findChildren(__import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel)
+                 if w.text() == APP_NAME)
+    top = lambda w: w.mapTo(p, w.rect().topLeft()).y()
+    mid = lambda w: w.mapTo(p, w.rect().center()).y()
+    assert mid(title) < top(p.status)                        # above the row
+    assert abs(mid(p.hide_button) - mid(title)) <= 4         # Hide on the same line
+    p.close()
 
 
 def test_hidden_says_where_the_app_went():

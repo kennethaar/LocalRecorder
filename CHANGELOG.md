@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.2 - 2026-12-05
+
+- Panel: Local Recorder on a line of its own at the top, with Hide beside it; without a title
+  bar it showed no name.
+
 ## 0.17.1 - 2026-12-05
 
 - Transcript: a green ⧗ under the timeline for each waiting-for, beside the to-dos' ✓; hover
