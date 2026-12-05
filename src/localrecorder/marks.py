@@ -1,4 +1,4 @@
-"""Marks: moments the user marked while recording (Mark this on the panel, or Ctrl+Alt+M).
+"""Marks: moments the user marked while recording (Bookmark on the panel, or Ctrl+Alt+M); the file keeps its .marks name.
 
 Kept beside the recording as <name>.marks, one time in seconds from the start of that file per
 line, so it follows a rename like the transcripts do. Written when the recording is saved."""

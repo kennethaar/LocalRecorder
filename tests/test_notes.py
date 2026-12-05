@@ -124,18 +124,53 @@ def test_rename_moves_the_notes_too(tmp_path):
 def test_a_download_that_does_not_match_its_checksum_is_not_used(tmp_path, monkeypatch):
     monkeypatch.setattr(notes, "LLAMA_DIR", tmp_path / "llama")
     monkeypatch.setattr(notes, "LLAMA_ASSET", ("llama.zip", hashlib.sha256(b"the real one").hexdigest()))
-    monkeypatch.setattr(notes.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"something else"))
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"something else"))
     with pytest.raises(RuntimeError, match="did not match"):
         notes.get_llama()
     assert not any((tmp_path / "llama").rglob("llama-server*"))
 
 
-def test_copied_notes_read_as_plain_text():
-    n = {"summary": "The cloud bill went up.", "topics": [{"at": 7.0, "title": "The cloud bill"}],
-         "todos": [{"at": 12.0, "who": "Me", "text": "send a breakdown", "done": True}],
-         "waiting": [{"at": 4.0, "who": "Me", "text": "numbers from finance", "done": False}]}
-    assert notes.text("Budget · Wednesday", n, 20.0) == (
-        "Budget · Wednesday\n\nThe cloud bill went up.\n\n"
-        "To do\n[x] 00:12 Me: send a breakdown\n\n"
-        "Waiting for\n[ ] 00:04 Me: numbers from finance\n\n"
-        "Topics\n00:07 The cloud bill\n")
+COPIED = {"summary": "The cloud bill went up.", "topics": [{"at": 7.0, "title": "The cloud bill"}],
+          "todos": [{"at": 12.0, "who": "Me", "text": "Send a breakdown", "done": True},
+                    {"at": 14.0, "who": "Me", "text": "Ask Anna about licences", "done": False}],
+          "waiting": [{"at": 4.0, "who": "Others", "text": "Numbers from finance", "done": False}]}
+
+
+def test_copied_notes_read_as_an_email_by_default():
+    assert notes.FORMATS[0] == "Email"
+    assert notes.text("Budget · Wednesday", COPIED) == (
+        "Here are the notes from the meeting Budget · Wednesday.\n\n"
+        "The cloud bill went up.\n\n"
+        "To do:\n- Send a breakdown (done)\n- Ask Anna about licences\n\n"
+        "Waiting for:\n- Others: Numbers from finance\n\n"
+        "Topics:\n- The cloud bill\n")
+
+
+def test_copied_notes_for_grouptodo_are_journal_tasks():
+    assert notes.text("Budget · Wednesday", COPIED, "GroupToDo") == (
+        "- Meeting: Budget · Wednesday\n"
+        "  - The cloud bill went up.\n"
+        "  - DONE Send a breakdown\n"
+        "  - TODO Ask Anna about licences\n"
+        "  - WAIT Others: Numbers from finance\n"
+        "  - Topics: The cloud bill\n")
+
+
+def test_copied_notes_for_logseq_are_blocks_with_tasks():
+    assert notes.text("Budget · Wednesday", COPIED, "Logseq") == (
+        "- Meeting: Budget · Wednesday\n"
+        "  - The cloud bill went up.\n"
+        "  - DONE Send a breakdown\n"
+        "  - TODO Ask Anna about licences\n"
+        "  - WAITING Others: Numbers from finance\n"
+        "  - Topics: The cloud bill\n")
+
+
+def test_copied_notes_for_obsidian_are_markdown_with_checkboxes():
+    assert notes.text("Budget · Wednesday", COPIED, "Obsidian") == (
+        "## Budget · Wednesday\n\n"
+        "The cloud bill went up.\n\n"
+        "### To do\n- [x] Send a breakdown\n- [ ] Ask Anna about licences\n\n"
+        "### Waiting for\n- [ ] Others: Numbers from finance\n\n"
+        "### Topics\n- The cloud bill\n")

@@ -24,6 +24,7 @@ class Settings:
     x: int = -1                 # the panel's place; -1 = not placed yet
     y: int = -1
     told_tray: bool = False   # the first close said the app is still in the tray
+    notes_format: str = "Email"   # Copy notes: one of notes.FORMATS
 
     @staticmethod
     def path() -> Path:
@@ -56,6 +57,7 @@ class Settings:
         except ValueError:
             s.x = s.y = -1
         s.told_tray = ui.get("ToldTray", "0") == "1"
+        s.notes_format = ui.get("NotesFormat", s.notes_format)
         return s
 
     def save(self) -> None:
@@ -68,7 +70,8 @@ class Settings:
             "OnlyMe": "1" if self.only_me else "0", "Model": self.model,
             "Detect": "1" if self.detect else "0",
         }
-        cp["UI"] = {"X": str(self.x), "Y": str(self.y), "ToldTray": "1" if self.told_tray else "0"}
+        cp["UI"] = {"X": str(self.x), "Y": str(self.y), "ToldTray": "1" if self.told_tray else "0",
+                    "NotesFormat": self.notes_format}
         tmp = self.path().with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             cp.write(f)

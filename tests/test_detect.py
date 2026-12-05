@@ -73,13 +73,14 @@ def test_a_call_must_be_seen_twice_to_start_and_gone_twice_to_end():
 
 
 def test_panel_words_for_a_call():
-    v = states.recording_lines("00:00:04", "Ctrl+Alt+R", "Started", app="Chrome")
-    assert (v.hint, v.primary, v.second) == ("Started for the call in Chrome", "Stop", "Discard")
-    v = states.recording_lines("00:42:10", "Ctrl+Alt+R", "Ending", ends_in=58)
-    assert (v.hint, v.primary, v.second) == ("The call ended. Stops in 0:58", "Stop now", "Keep going")
-    v = states.recording_lines("00:42:10", "Ctrl+Alt+R", "Ended")
+    """The status line takes the meters' place; Discard takes Bookmark's."""
+    v = states.recording_lines("00:00:04", "Started", app="Chrome")
+    assert (v.hint, v.primary, v.second, v.bookmark) == ("Started for the call in Chrome", "Stop", "Discard", False)
+    v = states.recording_lines("00:42:10", "Ending", ends_in=58)
+    assert (v.hint, v.primary, v.second, v.bookmark) == ("The call ended. Stops in 0:58", "Stop now", "Keep going", False)
+    v = states.recording_lines("00:42:10", "Ended")
     assert (v.hint, v.primary, v.second) == ("The call ended. Stop to save.", "Stop", "")
-    v = states.recording_lines("01:00:00", "Ctrl+Alt+R", "Again")
+    v = states.recording_lines("01:00:00", "Again")
     assert v.hint == "Started again: the last part stopped early"
 
 

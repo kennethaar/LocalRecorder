@@ -3,10 +3,10 @@
 Layout rules from the Windows app: the same margin all round, one primary button at the bottom
 right, quiet links on the row above it, no space held for hidden controls. The panel and the
 recording window never take focus: the user is typing in a call."""
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QGuiApplication
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QFont, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-                               QProgressBar, QPushButton, QSlider, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QProgressBar, QPushButton, QSlider, QTextBrowser, QVBoxLayout, QWidget)
 
 from . import APP_NAME, devices
 
@@ -110,121 +110,324 @@ class Floating(QWidget):
         self.raise_()
 
 
+AMBER = "#e8a33d"     # bookmarks: the panel's button, the timeline, the scrollbar ticks
+RED = "#e5534b"       # recording
+
+
+def _icon(kind, colour=None):
+    """The panel's and the window's small icons, drawn so they need no files: record (a dot),
+    stop (a square), chat (a speech bubble), chat-done (one with a tick), bookmark (outline),
+    bookmark-fill, copy, play, pause, hide, more (three dots: the ⋯ character is not in Segoe UI, and Qt
+    took a fifth of a second to find it in another font, at every start)."""
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+    from PySide6.QtWidgets import QApplication
+    text = QApplication.palette().color(QPalette.ColorRole.ButtonText)
+    c = QColor(colour) if colour else text
+    pm = QPixmap(48, 48)
+    pm.setDevicePixelRatio(2.0)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    line = QPen(c, 2)
+    line.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    if kind == "record":
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(RED))
+        p.drawEllipse(QRectF(4, 4, 16, 16))
+    elif kind == "stop":
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(c)
+        p.drawRoundedRect(QRectF(5, 5, 14, 14), 2, 2)
+    elif kind in ("chat", "chat-done"):
+        bubble = QPainterPath(QPointF(4, 5))
+        for x, y in ((20, 5), (20, 16), (10, 16), (4, 20)):
+            bubble.lineTo(x, y)
+        bubble.closeSubpath()
+        p.setPen(line)
+        p.drawPath(bubble)
+        if kind == "chat-done":
+            tick = QPainterPath(QPointF(8.5, 10.5))
+            tick.lineTo(10.5, 12.5)
+            tick.lineTo(14.5, 8.5)
+            p.drawPath(tick)
+    elif kind in ("bookmark", "bookmark-fill"):
+        mark = QPainterPath(QPointF(6, 3))
+        for x, y in ((18, 3), (18, 21), (12, 17), (6, 21)):
+            mark.lineTo(x, y)
+        mark.closeSubpath()
+        amber = QColor(colour or AMBER)
+        pen = QPen(amber, 2)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        if kind == "bookmark-fill":
+            p.setBrush(amber)
+        p.drawPath(mark)
+    elif kind == "hide":   # the window's minimise bar, as Windows draws it
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(c)
+        p.drawRoundedRect(QRectF(5, 16, 14, 2), 1, 1)
+    elif kind == "play":
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(c)
+        p.drawPolygon([QPointF(7, 4), QPointF(19, 12), QPointF(7, 20)])
+    elif kind == "pause":
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(c)
+        p.drawRoundedRect(QRectF(6, 4, 4, 16), 1, 1)
+        p.drawRoundedRect(QRectF(14, 4, 4, 16), 1, 1)
+    elif kind == "more":
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(c)
+        for x in (6, 12, 18):
+            p.drawEllipse(QPointF(x, 12), 1.8, 1.8)
+    elif kind == "copy":
+        p.setPen(line)
+        p.drawRoundedRect(QRectF(9, 9, 12, 12), 2, 2)
+        back = QPainterPath(QPointF(5, 15))
+        back.lineTo(5, 5)
+        back.quadTo(5, 3, 7, 3)
+        back.lineTo(15, 3)
+        p.drawPath(back)
+    p.end()
+    return QIcon(pm)
+
+
+def _more_button(tip):
+    """⋯: a menu of what is done less often. Drawn, not typed (see _icon), and with no menu
+    arrow."""
+    from PySide6.QtWidgets import QToolButton
+    b = QToolButton()
+    b.setText("⋯")
+    b.setAccessibleName("More")
+    b.setIcon(_icon("more"))
+    b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+    b.setToolTip(tip)
+    b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    b.setStyleSheet("QToolButton::menu-indicator { image: none; }")
+    return b
+
+
 class Panel(Floating):
-    """What is happening, a quiet hint, and one button. While recording: Tell the others, the
-    name with Rename, and a sound bar for each side. menu: the tray's menu, behind a ☰ button,
-    where the desktop has no tray (GNOME without the AppIndicator extension)."""
+    """One slim row (Panel C, 2026-12-05). Not recording: Record. Recording: the time, a meter
+    for each side (or a status line in their place), Bookmark and Stop, and under the row a
+    banner, Tell others you're recording, with Copy notice and ×. The \u22ef button holds the app's menu (the tray's), so it is there with or without a tray.
+    The shortcuts are the buttons' tooltips."""
     action = Signal()
     other = Signal()
     tell = Signal()
     mark = Signal()
-    rename = Signal()
 
-    def __init__(self, menu=None):
-        super().__init__(in_taskbar=menu is not None)
-        self.status = _label("Getting ready...", bold=True, size=1)
-        self.hint = _label(quiet=True)
-        self.tell_link = _link(lambda href: self.mark.emit() if href == "mark" else self.tell.emit())
-        self.told, self.marks = False, 0
-        self.name_link = _link(lambda _: self.rename.emit())
+    def __init__(self, menu=None, in_taskbar=False):
+        """in_taskbar: where the desktop has no tray (GNOME without the AppIndicator
+        extension), so it can be minimised and found again."""
+        from PySide6.QtWidgets import QToolButton
+        super().__init__(in_taskbar=in_taskbar)
+        self.box.setContentsMargins(12, 8, 10, 8)
+        # With a tray: no title bar and its X, but Hide, which says where the app goes (Hide A,
+        # 2026-12-05). Dragged by any empty part. Without a tray it keeps its title bar.
+        self.frameless = not in_taskbar
+        if self.frameless:
+            self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.dot = QLabel()
+        self.dot.setPixmap(_icon("record").pixmap(10, 10))
+        self.status = _label("Getting ready...", wrap=False)
+        self.hint = _label(wrap=False)
+        self.meters = QWidget()
+        col = QVBoxLayout(self.meters)
+        col.setContentsMargins(4, 0, 0, 0)
+        col.setSpacing(2)
         self.rows = {}
-        for side, where in (("Others", "your speakers"), ("Me", "your microphone")):
-            label = _label("%s %s %s" % (side, DOT, where), quiet=True, wrap=False)
-            label.setMinimumWidth(150)
-            self.rows[side] = (label, _bar())
-        self.button = QPushButton("Start recording")
-        self.button.setDefault(True)
-        self.button.clicked.connect(self.action.emit)
+        for side in ("Others", "Me"):
+            line = QHBoxLayout()
+            line.setSpacing(6)
+            label = _label(side, quiet=True, wrap=False)
+            label.setFixedWidth(46)
+            bar = _bar()
+            bar.setFixedSize(64, 4)
+            off = _label("off", quiet=True, wrap=False)
+            line.addWidget(label)
+            line.addWidget(bar)
+            line.addWidget(off)
+            col.addLayout(line)
+            self.rows[side] = (label, bar, off)
+        self.rows["Me"][2].hide()
+        self.bookmark = QPushButton("Bookmark")
+        self.bookmark.setIcon(_icon("bookmark"))
+        self.bookmark.clicked.connect(self.mark.emit)
         self.second = QPushButton("")
         self.second.clicked.connect(self.other.emit)
+        self.button = QPushButton("Record")
+        self.button.setDefault(True)
+        self.button.clicked.connect(self.action.emit)
+        self.more = _more_button("Search, recordings, settings, help")
         if menu is not None:
-            from PySide6.QtWidgets import QToolButton
-            top = QHBoxLayout()
-            more = QToolButton()
-            more.setText("☰")
-            more.setToolTip("Search, recordings, settings, help")
-            more.setAutoRaise(True)
-            more.setMenu(menu)
-            more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-            self.status.setFixedWidth(300 - 30)
-            top.addWidget(self.status)
-            top.addWidget(more)
-            self.box.addLayout(top)
-        for w in (self.status, self.hint, self.tell_link, self.name_link):
-            if w is self.status and menu is not None:
-                continue
-            w.setFixedWidth(300)
-            self.box.addWidget(w)
-        self.box.addSpacing(4)
-        for side in ("Others", "Me"):
-            label, bar = self.rows[side]
-            line = QWidget()
-            lay = QHBoxLayout(line)
-            lay.setContentsMargins(0, 0, 0, 0)
-            lay.addWidget(label)
-            lay.addWidget(bar, 1)
-            self.rows[side] = (label, bar, line)
-            self.box.addWidget(line)
-        self.box.addSpacing(6)
-        buttons = QHBoxLayout()
-        buttons.addWidget(self.button, 1)
-        buttons.addWidget(self.second, 1)
-        self.box.addLayout(buttons)
-        self.only_me = False
+            self.more.setMenu(menu)
+        else:
+            self.more.hide()
+        self.hide_button = QToolButton()
+        self.hide_button.setText("Hide")
+        self.hide_button.setIcon(_icon("hide"))
+        self.hide_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.hide_button.setAutoRaise(True)
+        self.hide_button.setToolTip(_states().HIDE_TIP)
+        self.hide_button.clicked.connect(self.close)
+        for w in (self.dot, self.status, self.hint, self.meters):
+            row.addWidget(w)
+        row.addStretch(1)
+        row.addSpacing(12)
+        for w in (self.bookmark, self.second, self.button, self.more, self.hide_button):
+            row.addWidget(w)
+        self.box.addLayout(row)
+        # The banner (2026-12-05): on every recording until Copy notice or its ×.
+        self.banner = QWidget()
+        line = QHBoxLayout(self.banner)
+        line.setContentsMargins(0, 6, 0, 0)
+        line.setSpacing(8)
+        line.addWidget(_label(_states().ANNOUNCE_BANNER, wrap=False))
+        line.addStretch(1)
+        self.copy_note = QPushButton(_states().COPY_NOTICE)
+        self.copy_note.setIcon(_icon("copy"))
+        self.copy_note.clicked.connect(self.tell.emit)
+        self.copy_note.clicked.connect(self.close_banner)
+        self.not_now = QToolButton()
+        self.not_now.setText("×")
+        self.not_now.setAutoRaise(True)
+        self.not_now.setToolTip("Not now")
+        self.not_now.clicked.connect(self.close_banner)
+        line.addWidget(self.copy_note)
+        line.addWidget(self.not_now)
+        self.box.addWidget(self.banner)
+        self.asked = False
+        self.on, self.only_me, self.marks = False, False, 0
+        self.keys = ("", "")
+        self.view = None
         self.set_recording(False)
-        self.second.hide()
+        self.show_lines(_states().panel_lines("Ready"))
 
-    def set_lines(self, status, hint=""):
-        changed = self.status.text() != status or self.hint.text() != hint
-        self.status.setText(status)
-        self.hint.setText(hint)
-        self.hint.setVisible(bool(hint))
-        if changed:
-            self.fit()
-
-    def set_recording(self, on, only_me=False, name=""):
-        self.only_me = only_me
-        self.tell_link.setVisible(on)
-        self.name_link.setVisible(on)
-        self.rows["Others"][0].setText("Others %s %s" % (DOT, "not recorded" if only_me else "your speakers"))
-        self.rows["Others"][2].setVisible(on)
-        self.rows["Others"][1].setVisible(not only_me)
-        self.rows["Me"][2].setVisible(on)
-        if on:
-            self.set_name(name)
-            self.marks = 0
-            self.set_told(False)
+    def show_lines(self, v):
+        """One state of the panel, from states.panel_lines or recording_lines."""
+        if v == self.view:
+            return
+        self.view = v
+        self.status.setText(v.status)
+        self.status.setStyleSheet("font-weight: 600;" if self.on else QUIET)
+        self.hint.setText(v.hint)
+        self.hint.setVisible(bool(v.hint))
+        self.meters.setVisible(self.on and not v.hint)
+        self.bookmark.setVisible(self.on and v.bookmark)
+        self.second.setText(v.second)
+        self.second.setVisible(bool(v.second))
+        self.button.setText(v.primary)
+        self.button.setIcon(_icon("record" if v.primary == "Record" else "stop"))
+        self.hide_button.setVisible(self.frameless and not self.on)   # never hidden while recording
+        self._tips()
         self.fit()
 
+    def set_lines(self, status, hint=""):
+        """A message in the panel: Discarding..., Discarded, or what needs the user."""
+        from dataclasses import replace
+        self.show_lines(replace(self.view, status=status, hint=hint))
+
+    def set_buttons(self, primary, second=""):
+        from dataclasses import replace
+        self.show_lines(replace(self.view, primary=primary, second=second))
+
+    def set_recording(self, on, only_me=False):
+        self.on, self.only_me = on, only_me
+        self.dot.setVisible(on)
+        self.rows["Others"][1].setVisible(not only_me)
+        self.rows["Others"][2].setVisible(only_me)
+        self.rows["Others"][0].setToolTip("Not recorded" if only_me else "Your speakers")
+        self.rows["Me"][0].setToolTip("Your microphone")
+        self.asked = not on
+        self.banner.setVisible(on)
+        if on:
+            self.marks = 0
+            self.bookmark.setText(_states().bookmark_button(0))
+        if self.view is not None:
+            v, self.view = self.view, None
+            self.show_lines(v)
+
     def set_others(self, what):
-        """Others' row: "your speakers", or "Teams only" when only the call app is recorded."""
-        self.rows["Others"][0].setText("Others %s %s" % (DOT, what))
+        """Others' meter: "your speakers", or "Teams only" when only the call app is recorded."""
+        self.rows["Others"][0].setToolTip(what[:1].upper() + what[1:])
 
-    def set_name(self, title):
-        title = " ".join((title or "Recording").split())
-        if len(title) > 32:
-            title = title[:31].rstrip() + "…"
-        self.name_link.setText("%s &nbsp;%s&nbsp; <a href='rename'>Rename</a>" % (_esc(title), DOT))
+    def close_banner(self):
+        self.asked = True
+        self.banner.hide()
+        self.fit()
 
-    def set_told(self, copied):
-        from . import states
-        self.told = copied
-        self.tell_link.setText(states.tell_line(copied, self.marks))
+    def set_note_tip(self, text):
+        """Copy notice's tooltip: the notice it copies, in the language suggested."""
+        self.copy_note.setToolTip(text)
 
     def set_marks(self, count):
         self.marks = count
-        self.set_told(self.told)
+        self.bookmark.setText(_states().bookmark_button(count))
+        self.fit()
+
+    def set_keys(self, record, mark):
+        """The shortcuts, as tooltips: "" where there is none."""
+        if (record, mark) != self.keys:
+            self.keys = (record, mark)
+            self._tips()
+
+    def _tips(self):
+        self.button.setToolTip(self.keys[0])
+        self.bookmark.setToolTip(self.keys[1])
 
     def set_levels(self, others, me):
         self.rows["Others"][1].setValue(others)
         self.rows["Me"][1].setValue(me)
 
-    def set_buttons(self, primary, second=""):
-        self.button.setText(primary)
-        self.second.setText(second)
-        if self.second.isVisible() != bool(second):
-            self.second.setVisible(bool(second))
-            self.fit()
+    def mousePressEvent(self, e):
+        if self.frameless and e.button() == Qt.MouseButton.LeftButton and self.windowHandle():
+            self.windowHandle().startSystemMove()   # no title bar: dragged by any empty part
+        else:
+            super().mousePressEvent(e)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self.frameless:   # no title bar: a thin edge, so it does not melt into what is behind
+            p = QPainter(self)
+            p.setPen(self.palette().mid().color())
+            p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+            p.end()
+
+
+class Hidden(Floating):
+    """For a few seconds after the panel is hidden, by the clock: where the app went."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self.note = _label(_states().HIDDEN_NOTE, wrap=False)
+        self.box.addWidget(self.note)
+        self.timer = QTimer(self, singleShot=True, interval=3500, timeout=self.hide)
+
+    def show_near_tray(self):
+        self.fit()
+        area = QGuiApplication.primaryScreen().availableGeometry()
+        self.show_at(area.right() - self.width() - 12, area.bottom() - self.height() - 12)
+        self.timer.start()
+
+    def mousePressEvent(self, e):
+        self.hide()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setPen(self.palette().mid().color())
+        p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        p.end()
+
+
+def _states():
+    from . import states
+    return states
 
 
 def _esc(s):
@@ -293,12 +496,16 @@ class SettingsDialog(QDialog):
     """Where recordings go, the shortcut, who is recorded and from which devices, and the
     meetings' language. A test bar beside each device."""
     open_log = Signal()
+    copy_report = Signal()
     restart = Signal()
     change_shortcut = Signal()
+    open_folder = Signal(str)
+    write_note = Signal(str)   # a language: the local AI writes the note in it
 
-    def __init__(self, s, recording=False):
+    def __init__(self, s, recording=False, keys_work=True, system_lang="en"):
+        """keys_work: False when the shortcut could not be set up (Windows: another app holds it)."""
         super().__init__()
-        self.setWindowTitle(APP_NAME + " settings")
+        self.setWindowTitle(APP_NAME)
         self.s = s
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
@@ -307,20 +514,25 @@ class SettingsDialog(QDialog):
         self.folder = QLineEdit(s.folder)
         browse = QPushButton("Browse...")
         browse.clicked.connect(self._browse)
+        show = QPushButton("Open")
+        show.setAutoDefault(False)
+        show.clicked.connect(lambda: self.open_folder.emit(self.folder.text().strip()))
         row.addWidget(self.folder, 1)
         row.addWidget(browse)
+        row.addWidget(show)
         lay.addLayout(row)
 
         from . import shortcut
-        if shortcut.available():   # offered only where the app can set it up
+        if shortcut.available() and keys_work:   # offered only where it works
             row = QHBoxLayout()
             row.addWidget(_label("Shortcut to start and stop", wrap=False))
             row.addStretch(1)
             self.shortcut = _label(s.shortcut, bold=True, wrap=False)
             row.addWidget(self.shortcut)
-            change = QPushButton("Change...")
-            change.clicked.connect(self.change_shortcut.emit)
-            row.addWidget(change)
+            if shortcut.changeable():
+                change = QPushButton("Change...")
+                change.clicked.connect(self.change_shortcut.emit)
+                row.addWidget(change)
             lay.addSpacing(8)
             lay.addLayout(row)
 
@@ -367,14 +579,21 @@ class SettingsDialog(QDialog):
             self.autostart.setChecked(detect.autostart_on())
             lay.addWidget(self.autostart)
 
+        self._announcement(lay, system_lang)
+
         lay.addSpacing(12)
         lay.addWidget(_label("If something goes wrong", quiet=True))
         row = QHBoxLayout()
-        for text, sig in (("Open log file", self.open_log), ("Restart the app", self.restart)):
+        for text, sig in (("Open log file", self.open_log), ("Copy for a bug report", self.copy_report),
+                          ("Restart the app", self.restart)):
             b = QPushButton(text)
             b.setAutoDefault(False)
             b.clicked.connect(sig.emit)
             row.addWidget(b)
+            if sig is self.copy_report:
+                b.setToolTip("The log without names, paths or words from your calls")
+                b.clicked.connect(lambda _=False, b=b: (b.setText("Copied"),
+                                                        QTimer.singleShot(2500, lambda: b.setText("Copy for a bug report"))))
         row.addStretch(1)
         lay.addLayout(row)
 
@@ -399,6 +618,64 @@ class SettingsDialog(QDialog):
         self.timer = QTimer(self, interval=50, timeout=self._levels)
         self.timer.start()
         self.setMinimumWidth(480)
+
+    def _announcement(self, lay, system_lang):
+        """The notice Copy notice copies, per language (Announce 1, 2026-12-05)."""
+        from . import announce, notes
+        lay.addSpacing(12)
+        lay.addWidget(_label("Announcement"))
+        row = QHBoxLayout()
+        row.addWidget(_label("Language", wrap=False))
+        self.note_lang = QComboBox()
+        self.notes = {}
+        for lang in announce.languages(system_lang):
+            self.note_lang.addItem(announce.name(lang), lang)
+            self.notes[lang] = announce.note(lang) or ""
+        row.addWidget(self.note_lang)
+        row.addStretch(1)
+        self.write = QPushButton("Write it with local AI")
+        self.write.setAutoDefault(False)
+        self.write.setToolTip("Translates the English notice on this PC")
+        self.write.clicked.connect(lambda: self.write_note.emit(self.note_lang.currentData()))
+        self.can_write = notes.LLAMA_ASSET is not None   # offered only where the local AI runs
+        row.addWidget(self.write)
+        lay.addLayout(row)
+        self.note = QPlainTextEdit()
+        self.note.setFixedHeight(self.note.fontMetrics().lineSpacing() * 4 + 12)
+        lay.addWidget(self.note)
+        row = QHBoxLayout()
+        self.reset = QPushButton("Reset to default")
+        self.reset.setAutoDefault(False)
+        self.reset.clicked.connect(lambda: self.note.setPlainText(announce.builtin(self.shown_lang) or ""))
+        row.addWidget(self.reset)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.shown_lang = None
+        self.note_lang.currentIndexChanged.connect(self._show_note)
+        self._show_note()
+
+    def _show_note(self):
+        if self.shown_lang is not None:
+            self.notes[self.shown_lang] = self.note.toPlainText()
+        lang = self.shown_lang = self.note_lang.currentData()
+        self.note.setPlainText(self.notes.get(lang, ""))
+        from . import announce
+        built_in = announce.builtin(lang) is not None
+        self.note.setPlaceholderText("" if built_in else "None yet: the English notice is copied")
+        self.write.setVisible(self.can_write and not built_in)
+        self.reset.setVisible(built_in)
+
+    def set_note(self, lang, text):
+        """The local AI wrote the note in lang."""
+        self.notes[lang] = text
+        if lang == self.shown_lang:
+            self.note.setPlainText(text)
+        self.writing(lang, False)
+
+    def writing(self, lang, busy, detail=""):
+        """Write it with local AI: Writing... while the local AI works."""
+        self.write.setEnabled(not busy)
+        self.write.setText((detail or "Writing...") if busy else "Write it with local AI")
 
     def _device_row(self, lay, items, chosen, chosen_name, idle):
         combo = QComboBox()
@@ -456,6 +733,11 @@ class SettingsDialog(QDialog):
         s.microphone_name = self.mics.currentText().removesuffix(" (not connected)") if s.microphone else ""
         if self.detect is not None:
             s.detect = self.detect.isChecked()
+        from . import announce
+        self.notes[self.shown_lang] = self.note.toPlainText()
+        for lang, text in self.notes.items():
+            if text.strip() != (announce.note(lang) or ""):
+                announce.set_note(lang, text)
         return s
 
 
@@ -464,12 +746,13 @@ class Welcome(QDialog):
 
     def __init__(self, shortcut):
         super().__init__()
-        self.setWindowTitle("Welcome to " + APP_NAME)
+        self.setWindowTitle(APP_NAME)
         self.only_me = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
         for w in (
-            _label("%s records your calls on this PC and writes down what was said.%s" % (APP_NAME, " Press %s to start." % shortcut if shortcut else "")),
+            _label("%s records your calls on this PC, and nothing is sent anywhere. It writes a summary with your "
+                   "to-dos, and the transcript.%s" % (APP_NAME, " Press %s to start." % shortcut if shortcut else "")),
             _label("What should it record?", bold=True, size=2),
             _label("Me and the others: the whole call. The transcript shows who said what."),
             _label("Only me: just what you say and promise. Best with a headset."),
@@ -490,6 +773,41 @@ class Welcome(QDialog):
         lay.addLayout(row)
 
 
+class UninstallDialog(QDialog):
+    """Uninstall: one choice (the models, which another app may share), and the recordings stay.
+    trash: "Recycle Bin" or "Trash"; models_size: "" when no models are on this PC."""
+
+    def __init__(self, trash, models_size, folder):
+        super().__init__()
+        self.setWindowTitle(APP_NAME)
+        t = _states().uninstall_lines(trash, models_size, folder)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.addWidget(_label(t["title"], bold=True, size=2))
+        lay.addWidget(_label(t["what"]))
+        self.models = None
+        if t["models"]:
+            self.models = QCheckBox(t["models"])
+            self.models.setChecked(True)
+            lay.addWidget(self.models)
+        lay.addSpacing(8)
+        lay.addWidget(_label(t["stays"], quiet=True))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel, go = QPushButton("Cancel"), QPushButton(t["go"])
+        cancel.setDefault(True)   # Enter does not uninstall
+        cancel.clicked.connect(self.reject)
+        go.clicked.connect(self.accept)
+        row.addWidget(cancel)
+        row.addWidget(go)
+        lay.addSpacing(8)
+        lay.addLayout(row)
+        self.setFixedWidth(460)
+
+    def with_models(self) -> bool:
+        return bool(self.models and self.models.isChecked())
+
+
 class _Line(QLabel):
     """One line of the transcript. Click it, or Enter on it, to hear the call from there."""
     chosen = Signal(int)
@@ -500,12 +818,25 @@ class _Line(QLabel):
         self.setWordWrap(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setContentsMargins(8, 2, 6, 2)
-        self.lit(False)
+        self.setContentsMargins(11, 2, 6, 2)
+        self.on = False
 
     def lit(self, on):
-        self.setStyleSheet("QLabel { border-left: 3px solid %s; background: %s; }"
-                           % (("palette(highlight)", "palette(alternate-base)") if on else ("transparent", "transparent")))
+        """The playing line: a band and a bar on its left. Painted, not a style sheet: a style
+        sheet on each of a long call's thousand lines made the window take seconds to open."""
+        if on != self.on:
+            self.on = on
+            self.update()
+
+    def paintEvent(self, e):
+        if self.on:
+            from PySide6.QtGui import QPainter
+            p = QPainter(self)
+            pal = self.palette()
+            p.fillRect(self.rect(), pal.alternateBase())
+            p.fillRect(0, 0, 3, self.height(), pal.highlight())
+            p.end()
+        super().paintEvent(e)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
@@ -521,7 +852,7 @@ class _Line(QLabel):
 MARK = ("<span style='background:#ffe066; color:#000;'>", "</span>")   # AA contrast on any theme
 
 
-MARK_FILL, MARK_EDGE = "#ffcc33", "#8a6500"   # a mark's yellow, and its edge on a light theme
+MARK_FILL, MARK_EDGE = AMBER, "#8a5a00"   # a bookmark's amber, and its edge on a light theme
 PER_PX = 1.0   # s: while a mark is dragged, one pixel is one second
 
 
@@ -534,7 +865,7 @@ class _Mark:
 
 
 class _Timeline(QSlider):
-    """The playing bar, with a thin yellow line where each mark is."""
+    """The playing bar, with a thin amber line where each bookmark is."""
 
     def __init__(self, win):
         super().__init__(Qt.Orientation.Horizontal)
@@ -565,7 +896,7 @@ class _Timeline(QSlider):
 
 
 class _MarkBar(QWidget):
-    """A \u25bc over the timeline for each mark. Hover: its time and first words. Click: plays
+    """A bookmark over the timeline for each one. Hover: its time and first words. Click: plays
     from it and chooses it, so \u2190 \u2192 move it a line. Drag: moves it, a second a pixel, from
     line start to line start, with the lens showing where it lands."""
     HIT = 9   # px either side of a \u25bc
@@ -614,7 +945,8 @@ class _MarkBar(QWidget):
                 p.drawRoundedRect(QRectF(x - 9, 0.5, 18, 19), 4, 4)
             p.setPen(QPen(QColor(MARK_EDGE), 1))
             p.setBrush(QColor(MARK_FILL))
-            p.drawPolygon(QPolygonF([QPointF(x - 6, 5), QPointF(x + 6, 5), QPointF(x, 16)]))
+            p.drawPolygon(QPolygonF([QPointF(x - 5, 2), QPointF(x + 5, 2), QPointF(x + 5, 18),
+                                     QPointF(x, 14), QPointF(x - 5, 18)]))
         p.end()
 
     def mousePressEvent(self, e):
@@ -674,7 +1006,7 @@ class _MarkBar(QWidget):
 
 
 class _Rail(QWidget):
-    """Beside the transcript's scrollbar: a yellow tick where each mark is in the text, as
+    """Beside the transcript's scrollbar: an amber tick where each mark is in the text, as
     editors show search hits, and a shade for the part in view. Click a tick: plays from that
     mark. Anywhere else: the transcript goes there."""
 
@@ -685,30 +1017,29 @@ class _Rail(QWidget):
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
+    def total(self):
+        return max(1.0, self.win.scroll.document().size().height())
+
     def y_of(self, k):
-        body = self.win.scroll.widget()
-        row = self.win.mark_rows[k]
-        return (row.y() + row.height() / 2) / max(1, body.height()) * self.height()
+        text = self.win.scroll
+        return text.rect_of(text.mark_block[k]).center().y() / self.total() * self.height()
 
     def hit(self, y):
-        near = [(abs(self.y_of(k) - y), k) for k in self.win.mark_rows]
+        near = [(abs(self.y_of(k) - y), k) for k in self.win.scroll.mark_block]
         near = [n for n in near if n[0] <= 5]
         return min(near)[1] if near else -1
 
     def paintEvent(self, e):
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QColor, QPainter
-        body = self.win.scroll.widget()
-        if body is None:
-            return
         p = QPainter(self)
-        h, total = self.height(), max(1, body.height())
+        h, total = self.height(), self.total()
         view = self.win.scroll.viewport().height()
         shade = self.palette().mid().color()
         shade.setAlpha(70)
         top = self.win.scroll.verticalScrollBar().value()
         p.fillRect(QRectF(0, top / total * h, self.width(), min(h, view / total * h)), shade)
-        for k in self.win.mark_rows:
+        for k in self.win.scroll.mark_block:
             y, big = self.y_of(k), k == self.win.markbar.sel
             p.fillRect(QRectF(1, y - (3 if big else 2), self.width() - 2, 6 if big else 4), QColor(MARK_FILL))
         p.end()
@@ -722,7 +1053,7 @@ class _Rail(QWidget):
             return
         bar = self.win.scroll.verticalScrollBar()
         f = e.position().y() / max(1, self.height())
-        bar.setValue(round(f * self.win.scroll.widget().height() - self.win.scroll.viewport().height() / 2))
+        bar.setValue(round(f * self.total() - self.win.scroll.viewport().height() / 2))
 
     def mouseMoveEvent(self, e):
         from PySide6.QtWidgets import QToolTip
@@ -748,7 +1079,8 @@ class _Lens(QWidget):
 
     def show_drag(self, pressed, t0, t):
         self.pressed, self.t0, self.t = pressed, t0, t
-        area = self.win.scroll.geometry()
+        from PySide6.QtCore import QPoint, QRect
+        area = QRect(self.win.scroll.mapTo(self.win, QPoint(0, 0)), self.win.scroll.size())
         h = min(area.height() - 12, 20 + self.STRIP + self.ROW * (self.ABOVE + 1 + self.BELOW))
         self.setGeometry(area.x() + 8, area.bottom() - h - 6, area.width() - 16, h)
         self.raise_()
@@ -824,9 +1156,131 @@ class _Lens(QWidget):
                 p.fillRect(band, back)
                 p.fillRect(QRectF(10, y, 3, self.ROW), QColor(MARK_FILL))
             p.setPen(pal.text().color() if r == 0 else pal.placeholderText().color())
-            line = "%s%s  %s  %s" % ("\u2605 " if r == 0 else "   ", st.short_time(s.start, d), s.speaker, s.text)
-            p.drawText(band.adjusted(8, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, fm.elidedText(line, Qt.TextElideMode.ElideRight, width - 12))
+            if r == 0:   # a small bookmark where it lands
+                p.drawPixmap(16, round(y + (self.ROW - 12) / 2), _icon("bookmark-fill").pixmap(12, 12))
+            line = "%s  %s  %s" % (st.short_time(s.start, d), s.speaker, s.text)
+            p.drawText(band.adjusted(24, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, fm.elidedText(line, Qt.TextElideMode.ElideRight, width - 28))
         p.end()
+
+
+class _Text(QTextBrowser):
+    """The transcript as one document: a heading per turn, a paragraph per line, a Bookmark row
+    before the line each bookmark is at. One document lays out a 2-hour call in a twentieth of
+    a second; a label per line took seconds. Click a line (or Enter on it) to hear the call
+    from there, Space plays and pauses; text can still be selected and copied."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.kinds = []          # per block: ("head"|"line"|"mark"|"none", index)
+        self.line_block, self.mark_block = {}, {}
+        self.lit_line = -1
+        self.pressed_at = None
+        self.setOpenLinks(False)
+        self.setFrameShape(QTextBrowser.Shape.NoFrame)
+        self.setMouseTracking(True)
+        pal = self.palette()
+        pal.setColor(pal.ColorRole.Base, pal.color(pal.ColorRole.Window))
+        self.setPalette(pal)
+
+    def loadResource(self, kind, name):
+        if name == QUrl("bookmark"):
+            return _icon("bookmark-fill").pixmap(14, 14).toImage()
+        return super().loadResource(kind, name)
+
+    def set_blocks(self, html, kinds):
+        """The whole text again; where it was scrolled to stays."""
+        keep = self.verticalScrollBar().value()
+        self.setHtml(html)
+        self.kinds = kinds
+        self.line_block = {i: n for n, (k, i) in enumerate(kinds) if k == "line"}
+        self.mark_block = {i: n for n, (k, i) in enumerate(kinds) if k == "mark"}
+        self.verticalScrollBar().setValue(keep)
+
+    def texts(self):
+        """Each paragraph's words, as the user reads them."""
+        doc, out = self.document(), []
+        for n in range(doc.blockCount()):
+            out.append(doc.findBlockByNumber(n).text().replace("￼", "").strip())
+        return out
+
+    def rect_of(self, n):
+        """Block n's place in the document."""
+        doc = self.document()
+        return doc.documentLayout().blockBoundingRect(doc.findBlockByNumber(n))
+
+    def show_block(self, n, margin=120):
+        """Scrolls so block n is in view, with room around it."""
+        if n is None:
+            return
+        r, bar = self.rect_of(n), self.verticalScrollBar()
+        view = self.viewport().height()
+        if r.top() - margin < bar.value():
+            bar.setValue(round(r.top() - margin))
+        elif r.bottom() + margin > bar.value() + view:
+            bar.setValue(round(r.bottom() + margin - view))
+
+    def kind_at(self, pos):
+        n = self.cursorForPosition(pos).blockNumber()
+        if 0 <= n < len(self.kinds) and self.rect_of(n).contains(pos.x() + self.horizontalScrollBar().value(),
+                                                                   pos.y() + self.verticalScrollBar().value()):
+            return self.kinds[n]
+        return ("none", -1)
+
+    def light(self, i):
+        """The playing line: a band and a bar on its left."""
+        if i != self.lit_line:
+            self.lit_line = i
+            self.viewport().update()
+
+    def paintEvent(self, e):
+        n = self.line_block.get(self.lit_line)
+        if n is not None:
+            r = self.rect_of(n).translated(-self.horizontalScrollBar().value(), -self.verticalScrollBar().value())
+            p = QPainter(self.viewport())
+            pal = self.palette()
+            p.fillRect(r, pal.alternateBase())
+            p.fillRect(round(r.x()), round(r.y()), 3, round(r.height()), pal.highlight())
+            p.end()
+        super().paintEvent(e)
+
+    def mousePressEvent(self, e):
+        self.pressed_at = e.position().toPoint() if e.button() == Qt.MouseButton.LeftButton else None
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        super().mouseReleaseEvent(e)
+        at, self.pressed_at = self.pressed_at, None
+        pos = e.position().toPoint()
+        if at is None or (pos - at).manhattanLength() > 4 or self.textCursor().hasSelection():
+            return   # text was selected, not a line clicked
+        kind, i = self.kind_at(pos)
+        if kind == "line":
+            self.win.play_line(i)
+        elif kind == "mark":
+            self.win.play_mark(i)
+
+    def mouseMoveEvent(self, e):
+        super().mouseMoveEvent(e)
+        if not e.buttons():
+            kind = self.kind_at(e.position().toPoint())[0]
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if kind in ("line", "mark")
+                                      else Qt.CursorShape.IBeamCursor)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Space:
+            self.win.play_pause()
+        elif e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            kind, i = self.kinds[self.textCursor().blockNumber()] if self.kinds else ("none", -1)
+            if kind == "line":
+                self.win.play_line(i)
+            elif kind == "mark":
+                self.win.play_mark(i)
+        elif e.key() == Qt.Key.Key_Escape:
+            e.ignore()   # the window: clears the search, then closes
+        else:
+            super().keyPressEvent(e)
+
 
 
 def _search_box(placeholder):
@@ -845,13 +1299,14 @@ class TranscriptWindow(QWidget):
 
     def __init__(self, title, segs, player, can_play, open_text, transcribe_again, rename, show_folder, marks=(),
                  save_marks=lambda seconds: None, notes=None, notes_status="", save_notes=lambda n: None,
-                 write_notes=lambda: None):
+                 write_notes=lambda: None, notes_format="Email", save_format=lambda fmt: None):
         """marks: the times pressed, from the .marks file. save_marks(seconds): writes them
         back after the user moved one. notes: the .notes (summary, to-dos...), or None with
         notes_status saying why (states.notes_status). save_notes(notes): after a tick.
-        write_notes(): Write summary / Try again."""
+        write_notes(): Write summary / Try again. notes_format: what Copy notes copies, one of
+        notes.FORMATS; save_format(fmt): another was picked from its arrow."""
         from PySide6.QtGui import QKeySequence, QShortcut
-        from PySide6.QtWidgets import QScrollArea, QTabWidget, QToolButton
+        from PySide6.QtWidgets import QBoxLayout, QFrame, QMenu, QScrollArea, QToolButton
         from . import marks as marks_mod, notes as notes_mod, states, transcript
         super().__init__()
         self._states, self._tx, self._marks, self._notes = states, transcript, marks_mod, notes_mod
@@ -859,36 +1314,63 @@ class TranscriptWindow(QWidget):
         self.marks = [_Mark(t, marks_mod.place(t, segs)) for t in sorted(marks)]
         self.save_marks = save_marks
         self.notes, self.save_notes, self.write_notes = notes, save_notes, write_notes
+        self.notes_format, self.save_format = notes_format, save_format
+        self.setWindowTitle(APP_NAME)
         self.nstatus = (notes_status, 0, 0, "", "")
         self.tags = {}
-        self.resize(560, 660)
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        self.resize(min(1120, screen.width() - 80), min(760, screen.height() - 80))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 12)
+
+        # The name with Rename, and \u22ef for what is done less often.
+        top = QHBoxLayout()
         self.heading = _link(lambda _: rename())
         f = self.heading.font()
         f.setPointSizeF(f.pointSizeF() + 2)
         self.heading.setFont(f)
         self.heading.setWordWrap(True)
-        lay.addWidget(self.heading)
+        top.addWidget(self.heading, 1)
+        self.more = _more_button("More")
+        more = QMenu(self.more)
+        for text, do in (("Show in folder", show_folder), ("Show text file", open_text), ("Transcribe again", transcribe_again),
+                         (states.SUMMARIZE_AGAIN[0], self.summarize_again)):
+            more.addAction(text).triggered.connect(lambda _=False, do=do: do())
+        self.more.setMenu(more)
+        top.addWidget(self.more, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(top)
         self.set_title(title)
 
-        # Transcript | Summary, opening on the summary (mockup C, 2026-12-04).
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        page = QWidget()
-        tlay = QVBoxLayout(page)
-        tlay.setContentsMargins(0, 8, 0, 0)
+        # The notes beside the transcript; on a narrow window, on top of it (Window C, 2026-12-05).
+        self.notes_side = QWidget()
+        left = QVBoxLayout(self.notes_side)
+        left.setContentsMargins(0, 0, 0, 0)
+        copy_row = QHBoxLayout()
+        copy_row.addStretch(1)
+        copy_row.addWidget(self._copy_notes_button())
+        left.addLayout(copy_row)
         self.notes_scroll = QScrollArea()
         self.notes_scroll.setWidgetResizable(True)
         self.notes_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.notes_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.tabs.addTab(page, "Transcript")
-        self.tabs.addTab(self.notes_scroll, "Summary")
-        lay.addWidget(self.tabs, 1)
+        left.addWidget(self.notes_scroll, 1)
+        self.rule = QFrame()
+        self.rule.setStyleSheet("color: palette(mid);")
+        text_side = QWidget()
+        tlay = QVBoxLayout(text_side)
+        tlay.setContentsMargins(0, 0, 0, 0)
+        self.sides = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.sides.setSpacing(16)
+        self.sides.addWidget(self.notes_side)
+        self.sides.addWidget(self.rule)
+        self.sides.addWidget(text_side, 1)
+        lay.addSpacing(6)
+        lay.addLayout(self.sides, 1)
+        self.narrow = None
         self._tag_lines()
 
         find = QHBoxLayout()
-        self.box = _search_box("Search this transcript")
+        self.box = _search_box("Search this call")
         self.box.textChanged.connect(lambda: self.search_timer.start())
         self.box.returnPressed.connect(lambda: self.step(-1 if QGuiApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier else 1))
         self.count = _label(quiet=True, wrap=False)
@@ -898,25 +1380,25 @@ class TranscriptWindow(QWidget):
             b.setToolTip(tip)
             b.setAutoRaise(True)
             b.clicked.connect(lambda _=False, d=d: self.step(d))
-        self.copy_link = _link(lambda _: self.copy_text())
-        self.copy_link.setText("<a href='copy'>Copy text</a>")
-        self.copy_link.setToolTip("The whole transcript, to paste anywhere")
+        self.copy_button = QToolButton()
+        self.copy_button.setText("Copy transcript")
+        self.copy_button.setIcon(_icon("copy"))
+        self.copy_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.copy_button.setToolTip("The whole transcript, to paste anywhere")
+        self.copy_button.clicked.connect(self.copy_text)
         self.copy_timer = QTimer(self, singleShot=True, interval=2500,
-                                 timeout=lambda: self.copy_link.setText("<a href='copy'>Copy text</a>"))
+                                 timeout=lambda: self.copy_button.setText("Copy transcript"))
         find.addWidget(self.box, 1)
         find.addWidget(self.count)
         find.addWidget(self.prev)
         find.addWidget(self.next)
         find.addSpacing(8)
-        find.addWidget(self.copy_link)
+        find.addWidget(self.copy_button)
         tlay.addLayout(find)
         self.search_timer = QTimer(self, singleShot=True, interval=150, timeout=self.search)
-        QShortcut(QKeySequence.StandardKey.Find, self,
-                  activated=lambda: (self.tabs.setCurrentIndex(0), self.box.setFocus(), self.box.selectAll()))
+        QShortcut(QKeySequence.StandardKey.Find, self, activated=lambda: (self.box.setFocus(), self.box.selectAll()))
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.scroll = _Text(self)
         self.rail = _Rail(self)
         text = QHBoxLayout()
         text.setSpacing(2)
@@ -924,7 +1406,8 @@ class TranscriptWindow(QWidget):
         text.addWidget(self.rail)
         tlay.addLayout(text, 1)
         self.lens = _Lens(self)
-        self.lines, self.mark_rows = [], {}
+        self.hits, self.hit = [], -1
+        self.current = -1
         self._fill()
         self.scroll.verticalScrollBar().valueChanged.connect(self.rail.update)
         self.scroll.verticalScrollBar().rangeChanged.connect(self.rail.update)
@@ -935,6 +1418,8 @@ class TranscriptWindow(QWidget):
         self.play_button = QToolButton()
         self.play_button.setAutoRaise(True)
         self.play_button.setFixedWidth(36)
+        self.play_button.setIcon(_icon("play"))
+        self.play_shows_pause = False
         self.play_button.clicked.connect(self.play_pause)
         self.slider = _Timeline(self)
         self.slider.setRange(0, max(1, int(player.duration * 10)))
@@ -948,31 +1433,51 @@ class TranscriptWindow(QWidget):
         bar.addWidget(self.play_button, 0, Qt.AlignmentFlag.AlignBottom)
         bar.addLayout(timeline, 1)
         bar.addWidget(self.time, 0, Qt.AlignmentFlag.AlignBottom)
+        close = QPushButton("Close")
+        close.setAutoDefault(False)
+        close.setMinimumWidth(110)
+        close.clicked.connect(self.close)
+        bar.addSpacing(8)
+        bar.addWidget(close, 0, Qt.AlignmentFlag.AlignBottom)
         lay.addLayout(bar)
         self.markbar.setVisible(bool(self.marks))
         self.rail.setVisible(bool(self.marks))
-        row = QHBoxLayout()
-        text_link = _link(lambda href: {"show": show_folder, "txt": open_text, "again": transcribe_again}[href]())
-        text_link.setText("<a href='show'>Show in folder</a>&nbsp; %s &nbsp;<a href='txt'>Show text file</a>&nbsp; %s "
-                          "&nbsp;<a href='again'>Transcribe again</a>" % (DOT, DOT))
-        row.addWidget(text_link)
-        row.addStretch(1)
-        close = QPushButton("Close")
-        close.setAutoDefault(False)
-        close.clicked.connect(self.close)
-        row.addWidget(close)
-        lay.addLayout(row)
+        self._arrange()
 
-        self.hits, self.hit, self.marked = [], -1, set()
-        self.current = -1
         self.timer = QTimer(self, interval=100, timeout=self.follow)
         self.timer.start()
         self._fill_notes()
-        self.tabs.setCurrentIndex(1)
         self.search()
         self.follow()
 
-    # ---- the Summary tab
+    # ---- the notes column
+    NOTES_WIDTH, NARROW = 420, 860   # px: the notes' width; below NARROW they go on top
+
+    def _arrange(self):
+        """Side by side on a wide window; the notes on top of the transcript on a narrow one,
+        at most 45 % of the height."""
+        from PySide6.QtWidgets import QBoxLayout, QFrame
+        narrow = self.width() < self.NARROW
+        if narrow != self.narrow:
+            self.narrow = narrow
+            self.sides.setDirection(QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
+            self.rule.setFrameShape(QFrame.Shape.HLine if narrow else QFrame.Shape.VLine)
+            if narrow:
+                self.notes_side.setMinimumWidth(0)
+                self.notes_side.setMaximumWidth(16777215)
+            else:
+                self.notes_side.setFixedWidth(self.NOTES_WIDTH)
+                self.notes_side.setMaximumHeight(16777215)
+        if narrow:
+            body = self.notes_scroll.widget()
+            inner = body.layout().totalHeightForWidth(self.width() - 32) if body else 0   # as wrapped at this width
+            want = max(inner, 0) + self.copy_notes_button.sizeHint().height() + 12
+            self.notes_side.setMaximumHeight(max(120, min(want, int(self.height() * 0.45))))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._arrange()
+
     def _tag_lines(self):
         """Which transcript lines a to-do or waiting-for comes from: a small tag on each."""
         self.tags = {}
@@ -996,8 +1501,13 @@ class TranscriptWindow(QWidget):
         col.setSpacing(6)
         n, st = self.notes, self._states
         duration = self.player.duration
-        go = lambda href: self.show_line(float(href[3:])) if href.startswith("at:") else (
-            self.write_notes() if href == "write" else self.copy_notes())
+        def go(href):
+            if href.startswith("at:"):
+                self.show_line(float(href[3:]))
+            elif href.startswith("mark:"):
+                self.play_mark(int(href[5:]))
+            else:
+                self.write_notes()
         if n is None:
             status, part, parts, download, error = self.nstatus
             col.addWidget(_label(st.notes_status(status, part, parts, download, error), quiet=status != "failed"))
@@ -1006,7 +1516,6 @@ class TranscriptWindow(QWidget):
                 again.setText("<a href='write'>%s</a>" % ("Try again" if status == "failed" else "Write summary"))
                 col.addWidget(again)
         else:
-            col.addWidget(_label("Summary", bold=True, quiet=True))
             summary = _label(n.get("summary", ""))
             summary.setTextFormat(Qt.TextFormat.PlainText)
             summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -1041,6 +1550,17 @@ class TranscriptWindow(QWidget):
                     at.setToolTip("Show this line in the transcript and play it")
                     row.addWidget(at)
                     col.addLayout(row)
+        if self.marks:   # Notes B, 2026-12-05: after To do and Waiting for, before Topics
+            col.addSpacing(10)
+            col.addWidget(_label(st.BOOKMARKS_HEADING, bold=True, quiet=True))
+            for k in sorted(range(len(self.marks)), key=lambda k: self.marks[k].at):
+                at = self.marks[k].at
+                words = st.bookmark_line(self.segs[self.line_from(at)].text) if self.segs else ""
+                row = _link(go)
+                row.setText("<a href='mark:%d'>%s</a>&nbsp; %s" % (k, st.short_time(at, duration), _esc(words)))
+                row.setToolTip("Play from this bookmark")
+                col.addWidget(row)
+        if n is not None:
             if n.get("topics"):
                 col.addSpacing(10)
                 col.addWidget(_label("Topics", bold=True, quiet=True))
@@ -1048,26 +1568,69 @@ class TranscriptWindow(QWidget):
                     topic = _link(go)
                     topic.setText("<a href='at:%s'>%s</a>&nbsp; %s" % (t["at"], st.short_time(t["at"], duration), _esc(t["title"])))
                     col.addWidget(topic)
-            col.addSpacing(10)
-            self.copy_notes_link = _link(go)
-            self.copy_notes_link.setText("<a href='copy'>Copy notes</a>")
-            col.addWidget(self.copy_notes_link)
         col.addStretch(1)
         self.notes_scroll.setWidget(body)
+        self.copy_notes_button.setVisible(n is not None)
+        if self.narrow is not None:
+            self._arrange()
+
+    def summarize_again(self):
+        """A new summary and to-dos, after asking: they replace these, ticks too."""
+        from PySide6.QtWidgets import QMessageBox
+        title, ask = self._states.SUMMARIZE_AGAIN
+        if QMessageBox.question(self, title, ask) != QMessageBox.StandardButton.Yes:
+            return
+        self.notes, self.nstatus = None, ("waiting", 0, 0, "", "")
+        self._tag_lines()
+        self._fill()
+        self.write_notes()
+        self._fill_notes()
 
     def tick(self, kind, k, on, show_head):
         self.notes[kind][k]["done"] = on
         show_head()
         self.save_notes(self.notes)
 
-    def copy_notes(self):
-        QGuiApplication.clipboard().setText(self._notes.text(self.windowTitle(), self.notes, self.player.duration))
-        self.copy_notes_link.setText("Copied")
-        QTimer.singleShot(2500, lambda: self.copy_notes_link.setText("<a href='copy'>Copy notes</a>"))
+    def _copy_notes_button(self):
+        """Copy notes, above the notes, named for what it copies ("Copy as email" at first);
+        its arrow picks another: GroupToDo, Logseq or Obsidian."""
+        from PySide6.QtGui import QAction, QActionGroup
+        from PySide6.QtWidgets import QMenu, QToolButton
+        b = self.copy_notes_button = QToolButton()
+        b.setText(_states().copy_notes_label(self.notes_format))
+        b.setIcon(_icon("copy"))
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        b.setToolTip("To paste in an email, GroupToDo, Logseq or Obsidian")
+        b.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        b.clicked.connect(lambda: self.copy_notes())
+        menu, group = QMenu(b), QActionGroup(b)
+        for fmt in self._notes.FORMATS:
+            a = QAction(fmt, menu, checkable=True, checked=fmt == self.notes_format)
+            a.triggered.connect(lambda _=False, fmt=fmt: self.copy_notes(fmt))
+            group.addAction(a)
+            menu.addAction(a)
+        b.setMenu(menu)
+        return b
+
+    def set_notes_format(self, fmt):
+        """Another transcript picked this format: Copy notes here says it too."""
+        self.notes_format = fmt
+        self.copy_notes_button.setText(_states().copy_notes_label(fmt))
+        for a in self.copy_notes_button.menu().actions():
+            a.setChecked(a.text() == fmt)
+
+    def copy_notes(self, fmt=None):
+        """Copies the notes; a format picked from the arrow is kept for next time."""
+        if fmt and fmt != self.notes_format:
+            self.notes_format = fmt
+            self.save_format(fmt)
+        QGuiApplication.clipboard().setText(self._notes.text(self.title, self.notes, self.notes_format))
+        b = self.copy_notes_button
+        b.setText("Copied")
+        QTimer.singleShot(2500, lambda: b.setText(_states().copy_notes_label(self.notes_format)))
 
     def show_line(self, seconds):
-        """From the Summary tab: the line in the transcript, playing from there."""
-        self.tabs.setCurrentIndex(0)
+        """From the notes: the line in the transcript, playing from there."""
         if self.segs:
             self.go_to(self.line_from(seconds), play=True)
 
@@ -1082,56 +1645,42 @@ class TranscriptWindow(QWidget):
         """The notes arrived (or were written again): shown, and the lines they come from tagged."""
         self.notes = n
         self._tag_lines()
-        for i, line in enumerate(self.lines):
-            line.setText(self._line_html(i))
-        self.marked = set()
-        self.search_marks()
+        self._fill()
         self._fill_notes()
 
     def _fill(self):
-        """The transcript's turns and lines, with a \u2605 Marked row before the line each mark
-        is at. Built again when a mark moves; the scroll position stays."""
-        body = QWidget()
-        col = QVBoxLayout(body)
-        col.setContentsMargins(0, 4, 0, 4)
-        col.setSpacing(2)
-        self.lines, self.mark_rows = [], {}
+        """The transcript's turns and lines, with a Bookmark row before the line each bookmark
+        is at, and the words searched for marked. Built again when a mark moves, the search
+        changes or the notes arrive; the scroll position stays."""
+        from PySide6.QtGui import QPalette
+        quiet = self.palette().color(QPalette.ColorRole.PlaceholderText).name()
+        q, hits = self.box.text(), set(self.hits)
+        html, kinds = [], []
+
+        def para(kind, i, style, inner):
+            html.append("<p style='%s'>%s</p>" % (style, inner))
+            kinds.append((kind, i))
+
         speaker = None
         waiting = sorted(range(len(self.marks)), key=lambda k: self.marks[k].at)
+        mark = lambda k: para("mark", k, "margin: 8px 0 0 6px;", "<img src='bookmark' width='14' height='14'>"
+                              "<span style='color:%s; font-weight:600;'>&nbsp;Bookmark</span>" % AMBER)
         for i, s in enumerate(self.segs):
             while waiting and self.marks[waiting[0]].at <= s.start:
-                col.addWidget(self._mark_row(waiting.pop(0)))
+                mark(waiting.pop(0))
                 speaker = None   # the speaker is named again under the mark
             if s.speaker != speaker:
                 speaker = s.speaker
-                head = QHBoxLayout()
-                head.addWidget(_label(self._states.short_time(s.start, self.player.duration), quiet=True, wrap=False))
-                head.addSpacing(8)
-                head.addWidget(_label(s.speaker or "", bold=True, wrap=False))
-                head.addStretch(1)
-                col.addSpacing(10)
-                col.addLayout(head)
-            line = _Line(i, self._line_html(i))
-            line.chosen.connect(self.play_line)
-            col.addWidget(line)
-            self.lines.append(line)
+                para("head", i, "margin: 12px 0 2px 0;", "<span style='color:%s'>%s</span>&nbsp;&nbsp;&nbsp;<b>%s</b>"
+                     % (quiet, self._states.short_time(s.start, self.player.duration), _esc(s.speaker or "")))
+            para("line", i, "margin: 2px 6px 2px 11px;",
+                 self._line_html(i, self._tx.mark(s.text, q, *MARK) if i in hits else None))
         for k in waiting:
-            col.addWidget(self._mark_row(k))
+            mark(k)
         if not self.segs:
-            col.addWidget(_label("No speech was found in this recording.", quiet=True))
-        col.addStretch(1)
-        keep = self.scroll.verticalScrollBar().value()
-        self.scroll.setWidget(body)
-        body.adjustSize()
-        self.scroll.verticalScrollBar().setValue(keep)
-        self.current = -1
-
-    def _mark_row(self, k):
-        row = _Line(-1, "\u2605 Marked")
-        row.setStyleSheet("color: palette(highlight); font-weight: 600;")
-        row.chosen.connect(lambda _i, k=k: self.play_mark(k))
-        self.mark_rows[k] = row
-        return row
+            para("none", -1, "margin-top: 8px; color:%s;" % quiet, "No speech was found in this recording.")
+        self.scroll.set_blocks("".join(html), kinds)
+        self.scroll.light(self.current)
 
     def line_from(self, seconds):
         """The first line that starts at or after seconds; the last line if none does."""
@@ -1142,7 +1691,7 @@ class TranscriptWindow(QWidget):
         self.markbar.sel = k
         self.markbar.update()
         self.rail.update()
-        self.scroll.ensureWidgetVisible(self.mark_rows[k], 0, 120)
+        self.scroll.show_block(self.scroll.mark_block.get(k))
         if self.can_play():
             self.player.play(self.marks[k].at)
         self.follow()
@@ -1153,54 +1702,43 @@ class TranscriptWindow(QWidget):
         m.at = m.pressed = seconds
         self.save_marks([x.pressed for x in self.marks])
         self._fill()
-        self.search_marks()
+        self._fill_notes()
         self.markbar.sel = k
         for w in (self.markbar, self.slider, self.rail):
             w.update()
-        self.scroll.widget().layout().activate()
-        self.scroll.ensureWidgetVisible(self.mark_rows[k], 0, 120)
+        self.scroll.show_block(self.scroll.mark_block.get(k))
         self.follow()
 
     def show_target(self, seconds):
         """While a mark is dragged: the line it would land on, lit and in view."""
         i = self.line_from(seconds)
-        for j, line in enumerate(self.lines):
-            line.lit(j == i)
+        self.scroll.light(i)
         self.current = -1    # lit again by follow() once the drag ends
-        if 0 <= i < len(self.lines):
-            self.scroll.ensureWidgetVisible(self.lines[i], 0, 120)
+        self.scroll.show_block(self.scroll.line_block.get(i))
 
     def copy_text(self):
         """The name, then every turn with its time, as in the .txt file."""
-        QGuiApplication.clipboard().setText("%s\n\n%s" % (self.windowTitle(), self._tx.text(self.segs)))
-        self.copy_link.setText("Copied")
+        QGuiApplication.clipboard().setText("%s\n\n%s" % (self.title, self._tx.text(self.segs)))
+        self.copy_button.setText("Copied")
         self.copy_timer.start()
 
     def set_title(self, title):
         """The name and time; again after a rename."""
-        self.setWindowTitle(title)
+        self.title = title
         self.heading.setText("<span style='font-weight:600'>%s</span> &nbsp;%s&nbsp; <a href='rename'>Rename</a>" % (_esc(title), DOT))
 
     # ---- search
     def search(self):
+        old = self.hits
         self.hits = self._tx.find(self.segs, self.box.text())
-        self.search_marks()
+        if self.hits or old:
+            self._fill()   # the words found, marked in their lines; the rest plain again
         # The first match at or after where it is now, so typing does not jump back to the top.
         here = self.current if self.current >= 0 else 0
         self.hit = next((k for k, i in enumerate(self.hits) if i >= here), 0) if self.hits else -1
         if self.hit >= 0:
-            self.scroll.ensureWidgetVisible(self.lines[self.hits[self.hit]], 0, 120)
+            self.scroll.show_block(self.scroll.line_block.get(self.hits[self.hit]))
         self.show_count()
-
-    def search_marks(self):
-        """The words found, marked in their lines; lines no longer found plain again."""
-        q = self.box.text()
-        for i in self.marked - set(self.hits):
-            if i < len(self.lines):
-                self.lines[i].setText(self._line_html(i))
-        for i in self.hits:
-            self.lines[i].setText(self._line_html(i, self._tx.mark(self.segs[i].text, q, *MARK)))
-        self.marked = set(self.hits)
 
     def show_count(self):
         self.count.setText(self._states.match_count(self.hit, len(self.hits), self.box.text()))
@@ -1216,7 +1754,7 @@ class TranscriptWindow(QWidget):
         self.show_count()
 
     def go_to(self, index, play=False):
-        self.scroll.ensureWidgetVisible(self.lines[index], 0, 120)
+        self.scroll.show_block(self.scroll.line_block.get(index))
         if play and self.can_play():
             self.player.play(self.segs[index].start)
         else:
@@ -1225,7 +1763,6 @@ class TranscriptWindow(QWidget):
 
     def find_and_play(self, query, index):
         """From Search recordings: the same words marked, at that line, playing from there."""
-        self.tabs.setCurrentIndex(0)
         self.box.setText(query)
         self.search()
         if index in self.hits:
@@ -1251,22 +1788,23 @@ class TranscriptWindow(QWidget):
     def follow(self):
         """Every 100 ms: the button, the bar, the time, and the playing line kept in view."""
         playing = self.player.playing
-        self.play_button.setText("\u23f8" if playing else "\u25b6")
+        if playing != self.play_shows_pause:   # drawn: these two characters are not in Segoe UI
+            self.play_shows_pause = playing
+            self.play_button.setIcon(_icon("pause" if playing else "play"))
         self.play_button.setToolTip("Pause (Space)" if playing else "Play (Space)")
-        self.hint.setText(self.player.error or self._states.player_hint(recording=not self.can_play()))
+        hint = self.player.error or self._states.player_hint(recording=not self.can_play())
+        self.hint.setText(hint)
+        self.hint.setVisible(bool(hint))
         pos = self.player.position
         if not self.slider.isSliderDown():
             self.slider.setValue(int(pos * 10))
         self.time.setText(self._states.play_time(pos, self.player.duration))
         i = self._tx.line_at(self.segs, pos) if (playing or pos > 0) else -1
         if i != self.current:
-            if 0 <= self.current < len(self.lines):
-                self.lines[self.current].lit(False)
             self.current = i
-            if i >= 0:
-                self.lines[i].lit(True)
-                if playing:
-                    self.scroll.ensureWidgetVisible(self.lines[i], 0, 120)
+            self.scroll.light(i)
+            if i >= 0 and playing:
+                self.scroll.show_block(self.scroll.line_block.get(i))
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape:
@@ -1299,7 +1837,7 @@ class SearchWindow(QWidget):
         super().__init__()
         self._states, self._tx = states, transcript
         self.folder = folder
-        self.setWindowTitle("Search recordings")
+        self.setWindowTitle(APP_NAME)
         self.resize(560, 600)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 12)

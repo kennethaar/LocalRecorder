@@ -93,3 +93,15 @@ def test_what_waits_to_be_shrunk(tmp_path):
     make_call(tmp_path / "2026-12-01 120000 - C - 33333333.wav", 1)            # no transcript yet
     (tmp_path / "2026-12-01 130000 - D - 44444444.partial.wav").write_bytes(b"")
     assert audio.waiting_to_shrink(tmp_path, in_use={str(open_now)}) == [done]
+
+
+def test_a_recordings_length_is_read_from_its_header_without_decoding(tmp_path, monkeypatch):
+    """Opening a transcript needs only the length; PyAV takes seconds to load on Windows."""
+    wav = make_call(tmp_path / "a.wav", 3)
+    assert audio.length(wav) == (RATE, 3 * RATE)
+    m4a = audio.shrink(make_call(tmp_path / "b.wav", 5))
+    src = audio.open_source(m4a)
+    want = (src.rate, src.frames)
+    src.close()
+    monkeypatch.setattr(audio, "open_source", lambda p: pytest.fail("decoded"))
+    assert audio.length(m4a) == want

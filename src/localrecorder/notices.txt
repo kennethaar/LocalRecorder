@@ -1,0 +1,17 @@
+# The notice Copy notice copies for the meeting chat, built in for these languages. A language
+# not here gets one written by the local AI after its first call. One line per language:
+# its code (as Whisper names it, see NAMES in announce.py)|the notice. No line breaks inside.
+#
+# To add a language or fix a line: change this file and open a pull request. Keep the meaning
+# of the English one, the first person and the friendly tone:
+#   I'm recording this meeting on my PC for my own notes. Nothing is uploaded or shared with
+#   external services as I only use local AI for transcription. Tell me if you'd rather I didn't.
+sv|Jag spelar in det här mötet på min dator för mina egna anteckningar. Inget laddas upp eller delas med externa tjänster, eftersom jag bara använder lokal AI för transkriberingen. Säg till om du hellre vill att jag låter bli.
+no|Jeg tar opp dette møtet på PC-en min, til mine egne notater. Ingenting lastes opp eller deles med eksterne tjenester, siden jeg bare bruker lokal KI til transkriberingen. Si fra hvis du heller vil at jeg lar være.
+da|Jeg optager dette møde på min pc til mine egne noter. Intet bliver uploadet eller delt med eksterne tjenester, da jeg kun bruger lokal AI til transskriptionen. Sig til, hvis du helst vil have, at jeg lader være.
+fi|Nauhoitan tämän kokouksen tietokoneelleni omia muistiinpanojani varten. Mitään ei ladata pilveen eikä jaeta ulkoisiin palveluihin, sillä käytän litterointiin vain paikallista tekoälyä. Kerro, jos et halua, että nauhoitan.
+is|Ég er að taka upp þennan fund á tölvuna mína fyrir mínar eigin glósur. Ekkert er sent út eða deilt með utanaðkomandi þjónustum, þar sem ég nota eingöngu staðbundna gervigreind til að skrifa upp. Láttu mig vita ef þú vilt það síður.
+et|Salvestan selle koosoleku oma arvutisse enda märkmete jaoks. Midagi ei laadita üles ega jagata väliste teenustega, sest kasutan transkribeerimiseks ainult kohalikku tehisintellekti. Andke teada, kui te seda ei soovi.
+lv|Es ierakstu šo sapulci savā datorā saviem pierakstiem. Nekas netiek augšupielādēts vai kopīgots ar ārējiem pakalpojumiem, jo transkribēšanai izmantoju tikai lokālu mākslīgo intelektu. Pasakiet, ja labāk vēlaties, lai es to nedarītu.
+lt|Įrašinėju šį susitikimą savo kompiuteryje savo užrašams. Niekas neįkeliama ir nebendrinama su išorinėmis paslaugomis, nes transkripcijai naudoju tik vietinį dirbtinį intelektą. Pasakykite, jei norėtumėte, kad to nedaryčiau.
+de|Ich nehme dieses Meeting auf meinem PC für meine eigenen Notizen auf. Nichts wird hochgeladen oder mit externen Diensten geteilt, da ich für die Transkription nur lokale KI nutze. Sagen Sie mir bitte Bescheid, wenn Ihnen das nicht recht ist.

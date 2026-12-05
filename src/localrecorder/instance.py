@@ -3,7 +3,6 @@ second start, or `localrecorder toggle` from a global shortcut, sends it one wor
 The client side needs no Qt, so the shortcut answers fast."""
 import getpass
 import os
-import socket
 import sys
 
 from .paths import app_dir
@@ -22,6 +21,7 @@ def send(command: str) -> bool:
             with open(address(), "r+b", buffering=0) as pipe:
                 pipe.write(command.encode() + b"\n")
             return True
+        import socket   # not on Windows: it loads slowly there and the pipe needs none
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(2)
             s.connect(address())

@@ -1,15 +1,9 @@
-"""Mark this: while recording, mark a moment you need; the transcript shows it at that time."""
+"""Bookmark: while recording, mark a moment you need; the transcript shows it at that time."""
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from localrecorder import marks, naming, states, transcript
-
-
-def test_the_panel_offers_mark_this_beside_tell_the_others_and_counts():
-    assert states.tell_line(False, 0) == "<a href='tell'>Tell the others</a> &nbsp;\u00b7&nbsp; <a href='mark'>Mark this</a>"
-    assert states.tell_line(False, 2) == "<a href='tell'>Tell the others</a> &nbsp;\u00b7&nbsp; <a href='mark'>Mark this</a> (2)"
-    assert states.tell_line(True, 1) == "Copied. Paste it in the meeting chat (Ctrl+V). &nbsp;\u00b7&nbsp; <a href='mark'>Mark this</a> (1)"
 
 
 def test_marks_are_kept_beside_the_recording_and_follow_a_rename(tmp_path):
@@ -36,8 +30,8 @@ def test_a_mark_moves_back_to_the_start_of_the_line_being_said():
 
 
 def test_the_mark_tip_says_where_it_is_and_why_it_moved():
-    assert states.mark_tip("00:05", "Others", "Claude is crazy expensive.", "") ==         "★ 00:05 &nbsp;<b>Others:</b> Claude is crazy expensive."
-    assert states.mark_tip("00:05", "Others", "one two three four five six seven eight nine ten eleven", "00:09") ==         ("★ 00:05 &nbsp;<b>Others:</b> one two three four five six seven eight nine ten…"
+    assert states.mark_tip("00:05", "Others", "Claude is crazy expensive.", "") ==         "Bookmark 00:05 &nbsp;<b>Others:</b> Claude is crazy expensive."
+    assert states.mark_tip("00:05", "Others", "one two three four five six seven eight nine ten eleven", "00:09") ==         ("Bookmark 00:05 &nbsp;<b>Others:</b> one two three four five six seven eight nine ten…"
          "<br>Pressed at 00:09; moved back to where this line starts. Drag to change.")
 
 
@@ -73,8 +67,7 @@ def _window(tmp_path, pressed):
 
 
 def _texts(w):
-    from PySide6.QtWidgets import QLabel
-    return [l.text() for l in w.scroll.widget().findChildren(QLabel)]
+    return w.scroll.texts()
 
 
 def _mouse(widget, kind, x, y, buttons):
@@ -91,7 +84,7 @@ def _mouse(widget, kind, x, y, buttons):
 def test_the_transcript_shows_each_mark_at_the_start_of_its_line(tmp_path):
     w, _, _ = _window(tmp_path, [6.5])
     texts = _texts(w)
-    star = texts.index("★ Marked")
+    star = texts.index("Bookmark")
     assert texts.index("Hello there.") < star < texts.index("Claude is crazy expensive.")
     assert "Pressed at 00:06" in w.markbar.tip(0)
     w.close()
@@ -119,7 +112,7 @@ def test_dragging_a_mark_moves_it_a_second_a_pixel_to_the_nearest_line_and_keeps
     assert not w.lens.isVisible()
     assert marks.read(wav) == [12.0]
     texts = _texts(w)
-    assert texts.index("Yeah.") < texts.index("★ Marked") < texts.index("Right.")
+    assert texts.index("Yeah.") < texts.index("Bookmark") < texts.index("Right.")
     assert "Pressed at" not in w.markbar.tip(0)
     w.close()
 
@@ -163,6 +156,7 @@ def test_no_marks_no_mark_row():
     none = lambda: None
     w = TranscriptWindow("Weekly", segs, Player(), lambda: True, none, none, none, none)
     assert not any("Mark" in l.text() for l in w.findChildren(QLabel) if l.isVisibleTo(w))
+    assert not any("Bookmark" in t for t in w.scroll.texts())
     assert not w.markbar.isVisibleTo(w) and not w.rail.isVisibleTo(w)
     w.close()
 

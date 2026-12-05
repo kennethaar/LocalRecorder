@@ -42,12 +42,43 @@ find_uv() {
   echo "$DATA/uv/uv"
 }
 
+sync() {
+  "$UV" sync --project "$APP" --extra transcribe --python 3.12 --quiet >>"$LOG" 2>&1
+}
+
+# The first start takes a few minutes: in a terminal, slides say what the app does meanwhile.
+# One slide every 8 seconds, from firststart.txt; the spinner and the clock show it still works.
+slides() {
+  local file="$APP/src/localrecorder/firststart.txt" spin='-\|/' sec=0 n last step pid rule
+  rule=" ------------------------------------------------------"
+  last="$(grep -v '^#' "$file" | tail -1 | cut -d'|' -f1)"
+  sync & pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    n=$(( sec / 8 % last + 1 ))
+    if [[ -x "$ENV/bin/python" ]]; then step="getting libraries"; else step="getting Python"; fi
+    printf '\033[H\033[J\n Local Recorder  [ %s ]  %s   %d:%02d\n%s\n\n' \
+      "${spin:sec%4:1}" "$step" $((sec / 60)) $((sec % 60)) "$rule"
+    grep "^${n}t|" "$file" | cut -d'|' -f2- | sed 's/^/   /'
+    echo
+    grep "^${n}|" "$file" | cut -d'|' -f2- | sed 's/^/   /'
+    printf '\n%s\n   %d of %d                     This window closes by itself.\n' "$rule" "$n" "$last"
+    sleep 1
+    sec=$((sec + 1))
+  done
+  printf '\033[H\033[J'
+  wait "$pid"
+}
+
 UV="$(find_uv)"
 export UV_PROJECT_ENVIRONMENT="$ENV"
+[[ -t 1 ]] && printf '\033]0;Local Recorder\007'
 if [[ ! -x "$ENV/bin/python" ]]; then
   echo "$(date '+%F %T') First start: getting Python and the app's libraries (a few minutes)" >>"$LOG"
-  command -v notify-send >/dev/null && notify-send -a "Local Recorder" "Local Recorder" "Getting ready. The first start takes a few minutes." || true
+  if [[ -t 1 ]]; then
+    slides || { echo "Setup failed; see $LOG" >&2; tail -5 "$LOG" >&2; exit 1; }
+  else
+    command -v notify-send >/dev/null && notify-send -a "Local Recorder" "Local Recorder" "Getting ready. The first start takes a few minutes." || true
+  fi
 fi
-"$UV" sync --project "$APP" --extra transcribe --python 3.12 --quiet >>"$LOG" 2>&1 \
-  || { echo "Setup failed; see $LOG" >&2; tail -5 "$LOG" >&2; exit 1; }
+sync || { echo "Setup failed; see $LOG" >&2; tail -5 "$LOG" >&2; exit 1; }
 exec "$ENV/bin/python" -m localrecorder "$@"

@@ -269,6 +269,115 @@ helper keeps the PC awake while it works (Windows). It runs after the transcript
 time and never during a recording, so a call never shares the graphics chip with it.
 Not chosen yet: OpenVINO GenAI (Intel only) and the DirectML build of onnxruntime-genai.
 
+### 17. Notes beside the transcript, a one-row panel (0.11.0)
+
+0.9.0 put the notes on a Summary tab: the to-dos and the line they come from were never in
+view together, and Copy notes and Copy text sat on different tabs. Of three mockups each
+(2026-12-05, after looking at other recorders on GitHub: anarlog and meetingrec put notes
+and transcript in one view), the maintainer picked C for both screens:
+- **The window**: the notes on the left, the transcript on the right; below 860 px wide the
+  notes go on top (at most 45 % of the height). Each copy button sits above what it copies.
+  Show in folder, Show text file and Transcribe again moved behind ⋯: done rarely.
+- **The panel**: one slim row. The time, a meter per side, Announce recording (gone in 0.15.0), Bookmark, Stop,
+  ⋯ (the tray's menu, now there with a tray too, with Rename while recording). A status line
+  ("Started for the call in Teams", "The call ended") takes the meters' place, and Discard or
+  Keep going takes Bookmark's. The shortcuts became tooltips, and "Click a line to hear it"
+  went: teach once (the first-start slides), not on every screen.
+- **Words**: Mark this became Bookmark (what podcast and audiobook apps call it), and Tell the
+  others became Announce recording, then Announced, which copies the note again. Only the
+  words on screen changed: the file stays `<name>.marks`, so recordings already saved keep
+  their bookmarks, and the KDE shortcut, registered once, keeps its name.
+
+### 18. A start in about 2 seconds, a transcript in under half a second (0.12.0)
+
+Measured on a Windows 11 PC with real-time scanning, where every DLL load is slow:
+- **The transcript is one QTextBrowser**, not a QLabel per line. 1,468 word-wrapped labels
+  took 1.5 s (3.6 s rich text) to lay out; one document takes 0.04 s. Lines are paragraphs
+  mapped to their index; the playing line is painted, not styled (a style sheet per line made
+  Qt polish slow too).
+- **Nothing heavy is imported to show the panel or open a transcript**: numpy (2.5 s cold),
+  PyAV (5 s), urllib/OpenSSL, shutil (bz2, lzma) are imported where used. An M4A's length is
+  read from its mp4 header (`audio.length`), so opening needs no PyAV. Once the panel shows,
+  `App.warm` loads them in a thread (DLL loads release the GIL). The player measures the sides'
+  levels a second after opening, not while the window is built.
+- **⋯, ▶ and ⏸ are drawn icons**: Segoe UI lacks them, and Qt took 0.15 to 0.18 s each to
+  find another font.
+- **The launcher** starts the env's base pythonw.exe with `__PYVENV_LAUNCHER__` (what the venv
+  redirector does, which cost 0.6 s and up to 10 s), set only after uv has run. It skips
+  `uv sync` when uv.lock and pyproject.toml match the copies saved in the env after the last
+  sync. `__main__` hides bz2 and lzma while PySide6 loads (0.27 s; this process reads no such
+  archive).
+- Not done: GDI fonts (0.15 s faster, but text looks different); the rest is Python and Qt
+  starting.
+
+### 19. Uninstall to the Trash, a log safe to share, the shortcuts on Windows (0.13.0)
+
+- **Uninstall moves, never deletes.** Everything the app put on the PC goes to the Recycle Bin
+  (the Trash on Linux), so a mistake can be undone; recordings are never touched, and a folder
+  that holds them is left where it is. One choice: the models, because the Hugging Face cache
+  is shared with other apps. uv's Python and cache go only when the app fetched uv itself.
+  Files the running app uses cannot be moved on Windows, so a hidden PowerShell waits for the
+  app to exit, then recycles them (`Microsoft.VisualBasic.FileIO`, `SendToRecycleBin`). On
+  Linux a file in use can be moved, so the app moves them itself and exits. A developer's git
+  clone is never the app folder. Windows may still delete outright an item larger than the
+  Recycle Bin's size limit; that is Windows' rule, not ours.
+- **Copy for a bug report**, beside Open log file. The log names files, devices, the user
+  and, in the summary's checks, words from the calls. The report keeps one line per line and
+  takes out what is private: meeting names (naming.py's scheme), quoted words, the to-dos the
+  checks left out, renames, known device names, the user name, and paths as `<recordings>`,
+  `<app>` and `~`. Best effort, so the README still says to glance at it.
+- **Ctrl+Alt+R and Ctrl+Alt+M on Windows** by `RegisterHotKey`, on a thread of their own
+  (`winkeys.py`), so Qt needs no native event filter. Section 7's reason (Wayland forbids
+  grabbing keys) does not hold on Windows. Set up at each start; nothing is stored. A key
+  another app holds (the old AHK MeetingRecorder uses the same two) is left out of every screen
+  rather than shown and not working. The keys are fixed on Windows for now: changing them
+  needs a key-capture window, which needs its own mockups. Change... shows only on KDE, the
+  one place it opens somewhere to change them.
+- **Not built**, from the same UX review: a Storage section in Settings. Raw audio already
+  shrinks to M4A by itself, deleting recordings breaks the first rule, and the models' size
+  is shown where it matters, in Uninstall.
+
+### 20. Announce on every recording, in the call's language (0.14.0)
+
+Announce recording was a button one had to remember. Of three mockups each (2026-12-05) the
+maintainer picked A for the banner and 1 for the editor:
+- **A banner the user must answer**, a second row on the panel: "Tell the others you're
+  recording." [Copy note] Not now. On every recording, gone after either click; a session's next
+  part (full file, or started again in a call) remembers the answer. Krug's rule decided the
+  shape: users click whatever makes a banner go away, so the big button is the right thing to do
+  (copy), and the banner stays short. The chattiness asked for belongs in the note others read,
+  which is now the user's to write. The panel still never takes focus.
+- **One note per language** (`announce.py`, `announce.json` in the app folder), English falling
+  back to the built-in text. The language suggested is the one most of the last 5 transcribed
+  calls were in that has a note; before any call, the computer's language. The call's language
+  is not known while it is being recorded (only the transcriber finds it), so the note is
+  chosen from earlier calls, never guessed live.
+- **Written by the summary's local AI, never during a call.** A call heard in a language with
+  no note gets one from the same llama-server run as its summary (`notes --announce LANG`):
+  the server is up already, so it costs seconds. Settings' Write it with local AI runs the same
+  helper alone; it waits while a summary is being written, so two servers never share the
+  graphics chip. A failed translation after a summary is only logged.
+
+### 21. The notice in the banner only, built in for the north of Europe (0.15.0)
+
+The maintainer drew the panel again (2026-12-05):
+
+    ● 00:00:12  Others ─────  [Bookmark] [■ Stop] [⋯]
+                Me     ─────
+    Tell others you're recording.       [Copy notice]  ×
+
+- **Announce recording left the row.** With the banner on every recording, a second button
+  for the same thing was noise. Once the banner is answered the row is the time, the meters,
+  Bookmark, Stop and ⋯. "Not now" became ×, and "note" became **notice**, so it no longer
+  sounds like the summary's notes.
+- **Built in for English and nine Northern European languages** (Swedish, Norwegian, Danish,
+  Finnish, Icelandic, Estonian, Latvian, Lithuanian, German): ten short lines cost nothing,
+  and those users get a good notice before their first call. The local AI still writes any
+  other language. A built-in notice changed in Settings is kept; emptied, the built-in one
+  comes back.
+- **In `notices.txt`, not in code**, one `code|text` line each, so a translator changes one
+  line in a pull request. A test checks every line names a known language, once.
+
 ## Similar projects (researched 2026-12-02)
 
 | Project | Platforms | Capture | Speech | Take-away |

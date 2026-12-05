@@ -182,3 +182,11 @@ def test_tray_toast_is_shown_once_and_remembered(private_home):
     s.told_tray = True
     s.save()
     assert Settings.load().told_tray
+
+
+def test_the_notes_format_is_email_until_another_is_chosen(private_home):
+    assert Settings.load().notes_format == "Email"
+    s = Settings.load()
+    s.notes_format = "Logseq"
+    s.save()
+    assert Settings.load().notes_format == "Logseq"

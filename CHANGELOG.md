@@ -1,5 +1,87 @@
 # Changelog
 
+## 0.15.0 - 2026-12-05
+
+- Panel: Announce recording is gone from the row; the banner under it does that job. While
+  recording the row is the time, the meters, Bookmark, Stop and ⋯.
+- Panel: the banner says "Tell others you're recording." with Copy notice and × (was Copy note
+  and Not now).
+- Menu: Copy notice is in the ⋯ and tray menu, to copy it again after the banner, or before a call.
+- Notice: built in for English, Swedish, Norwegian, Danish, Finnish, Icelandic, Estonian,
+  Latvian, Lithuanian and German. The local AI writes it only for other languages.
+- Notice: the built-in ones are in notices.txt, one line per language, so a translation is a
+  one-line pull request. The README says how.
+- Words: the README has a glossary of the words the app uses.
+- Help: the About box says Copy notice is on the banner and in the menu.
+
+## 0.14.0 - 2026-12-05
+
+- Announcement: every recording starts with a banner on the panel, "Tell the others you're
+  recording.", with Copy note and Not now. It stays until you pick one; a new part of the same
+  session does not ask again.
+- Announcement: Settings has the note to change, in each language. Write it with local AI
+  translates the English note on this PC.
+- Announcement: the note copied is in the language most of your last calls were in, or your
+  computer's language before the first call. A call in a language with no note yet gets one,
+  written by the local AI right after that call's summary.
+
+## 0.13.0 - 2026-12-05
+
+- Uninstall: Uninstall... in the menu moves the app, its settings and (if ticked) its models to
+  the Recycle Bin or Trash. Nothing is deleted outright, and the recordings stay.
+- Shortcuts: Ctrl+Alt+R and Ctrl+Alt+M now work on Windows too. A key another app holds is
+  left out of the screens instead of shown and not working.
+- Settings: Change... beside the shortcut shows only on KDE, where it opens the page to change it.
+- Bug report: Copy for a bug report, in Settings beside Open log file, copies the log without
+  names, paths or words from your calls.
+- Copy notes: the button says what it copies, Copy as email or Copy for Logseq, in every open
+  transcript.
+- Words: the first-start slides, Help, the welcome and the README lead with your calls never
+  leaving your PC, then the summary, to-dos, waiting-fors and bookmarks; the transcript last.
+
+## 0.12.0 - 2026-12-05
+
+- Start: the panel shows in about 2 seconds instead of 4 to 5. The launcher starts the app's
+  Python directly, skips uv when nothing changed, and the libraries for playing and summaries
+  load in the background once the panel shows.
+- Transcript: a 2-hour call opens in under half a second instead of 5 to 8. The transcript is
+  one text, not a label per line, and the recording's length is read from its header.
+- Transcript: text can be selected and copied; a click (not a drag) still plays the line.
+- Panel: with a tray it has no X but Hide, whose tooltip says the app keeps running in the
+  tray. Each time it is hidden, a note by the clock says where it went.
+- Notes: Bookmarks, after To do and Waiting for and before Topics: each one's time and first
+  words; a click plays from it.
+- Summarize again: in the transcript's ⋯ menu. It asks first, then writes a new summary and
+  to-dos.
+
+## 0.11.0 - 2026-12-05
+
+- Transcript: the notes sit beside the transcript, or on top of it on a narrow window. The
+  Summary tab is gone.
+- Copy: Copy notes sits above the notes, Copy transcript above the transcript.
+- Transcript: Show in folder, Show text file and Transcribe again are behind the ⋯ button.
+- Panel: one slim row. The time, the meters, Announce recording, Bookmark and Stop, with icons;
+  a call starting or ending says so in the meters' place. The shortcuts are tooltips.
+- Panel: the ⋯ button holds the menu, with or without a tray; Rename is there while recording.
+- Bookmark: Mark this is now Bookmark, with a bookmark icon on the panel, the timeline and the
+  transcript. Recordings already saved keep their bookmarks.
+- Announce recording: Tell the others is now Announce recording; once clicked it says
+  Announced and copies the note again.
+
+## 0.10.0 - 2026-12-04
+
+- First start: while it gets Python and the libraries, the terminal shows slides. First why
+  (be in the meeting, not in your notes: a private summary and to-dos, made on this PC), then
+  how: it starts by itself, what it writes, finding things again, asking first. A spinner, the
+  step and a clock show it is still working.
+- Help: much shorter. The why from the first slide, then four rows: Record, Read, Find, Ask first.
+- Copy notes: a button. It copies an email ("Here are the notes from the meeting ..."); its
+  arrow picks GroupToDo, Logseq or Obsidian instead, and the choice is kept. No times.
+- Titles: every window, and the first start's terminal, is titled Local Recorder.
+- Recordings folder: opened from Settings (Open, beside Browse), no longer from the tray's
+  Recordings menu, which now lists only recordings.
+- Docs: new screenshots, with the Summary tab.
+
 ## 0.9.0 - 2026-12-04
 
 - Summary: a transcript now opens on its Summary tab: what the meeting was about, the to-dos

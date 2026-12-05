@@ -1,6 +1,7 @@
 """Notes: a summary, to-dos, waiting-fors and topics, written by a language model on this PC.
 
-    python -m localrecorder.notes <transcript.srt> <out.json> [--from-app]
+    python -m localrecorder.notes <transcript.srt> <out.json> [--from-app] [--announce LANG]
+    python -m localrecorder.notes --announce LANG [--from-app]
 
 Runs llama.cpp's llama-server (its Vulkan build, so the graphics chip does the work; the CPU
 where there is none) with Qwen3-4B-Instruct-2507 (Q4_K_M). Both come down once, the first
@@ -8,7 +9,11 @@ time: llama.cpp from its GitHub release, checked against its SHA-256, the model 
 Face. The server listens on this PC only. Progress goes to stdout, one JSON object per line:
 
     {"state": "Working", "part": 0-n, "parts": n, "download": ...}
+    {"state": "Announce", "language": "sv", "text": ...}   (with --announce: the note in LANG)
     {"state": "Done"} / {"state": "Error", "detail": ...}
+
+--announce LANG also writes the Announce recording note in LANG (announce.py), from the
+English one, while the server is up: after the notes, or alone without a transcript.
 
 The transcript is read in pieces of about 1,400 words. For each, the model lists topics,
 to-dos and waiting-fors, and copies the words each item comes from; an item whose words are
@@ -19,19 +24,11 @@ llama.cpp and this setup: DESIGN.md section 16.
 The .notes file beside the recording is JSON: summary, topics [{at, title}], todos and
 waiting [{at, who, text, done}], `at` in seconds from the start.
 """
-import hashlib
 import json
 import os
 import re
-import shutil
-import socket
-import subprocess
 import sys
-import tarfile
-import threading
 import time
-import urllib.request
-import zipfile
 from pathlib import Path
 
 from . import log, paths
@@ -112,21 +109,36 @@ def set_done(recording, kind, index, done) -> None:
         write(recording, n)
 
 
-def _clock(seconds, duration):
-    s = int(seconds)
-    return "%d:%02d:%02d" % (s // 3600, s // 60 % 60, s % 60) if duration >= 3600 else "%02d:%02d" % (s // 60, s % 60)
+FORMATS = ("Email", "GroupToDo", "Logseq", "Obsidian")   # Copy notes; the first is the default
 
 
-def text(title, n, duration) -> str:
-    """The notes as plain text, to paste anywhere."""
-    out = "%s\n\n%s\n" % (title, n.get("summary", ""))
-    for kind, heading in (("todos", "To do"), ("waiting", "Waiting for")):
-        if n.get(kind):
-            out += "\n%s\n" % heading + "".join("[%s] %s %s: %s\n" % ("x" if i.get("done") else " ", _clock(i["at"], duration),
-                                                                     i["who"], i["text"]) for i in n[kind])
-    if n.get("topics"):
-        out += "\nTopics\n" + "".join("%s %s\n" % (_clock(t["at"], duration), t["title"]) for t in n["topics"])
-    return out
+def _what(item):
+    """A to-do or waiting-for as words: the person first, unless it is me."""
+    return item["text"] if item["who"] == "Me" else "%s: %s" % (item["who"], item["text"])
+
+
+def text(title, n, fmt="Email") -> str:
+    """The notes to paste: an email, journal tasks for GroupToDo or Logseq, or Markdown for
+    Obsidian. No times: they mean nothing without the recording."""
+    todos, waiting, topics = n.get("todos", []), n.get("waiting", []), [t["title"] for t in n.get("topics", [])]
+    if fmt in ("GroupToDo", "Logseq"):
+        wait = "WAIT" if fmt == "GroupToDo" else "WAITING"
+        rows = [n.get("summary", "")]
+        rows += ["%s %s" % ("DONE" if i.get("done") else "TODO", _what(i)) for i in todos]
+        rows += ["%s %s" % ("DONE" if i.get("done") else wait, _what(i)) for i in waiting]
+        rows += ["Topics: " + ", ".join(topics)] if topics else []
+        return "- Meeting: %s\n" % title + "".join("  - %s\n" % r for r in rows if r)
+    if fmt == "Obsidian":
+        out = "## %s\n\n%s\n" % (title, n.get("summary", ""))
+        for items, heading in ((todos, "To do"), (waiting, "Waiting for")):
+            if items:
+                out += "\n### %s\n" % heading + "".join("- [%s] %s\n" % ("x" if i.get("done") else " ", _what(i)) for i in items)
+        return out + ("\n### Topics\n" + "".join("- %s\n" % t for t in topics) if topics else "")
+    out = "Here are the notes from the meeting %s.\n\n%s\n" % (title, n.get("summary", ""))
+    for items, heading in ((todos, "To do"), (waiting, "Waiting for")):
+        if items:
+            out += "\n%s:\n" % heading + "".join("- %s%s\n" % (_what(i), " (done)" if i.get("done") else "") for i in items)
+    return out + ("\nTopics:\n" + "".join("- %s\n" % t for t in topics) if topics else "")
 
 
 # ------------------------------------------------------------------ reading the transcript
@@ -267,6 +279,11 @@ def _show_download(what, done, total, begin):
 
 def get_llama():
     """llama-server, downloaded and unpacked the first time. Its checksum must match."""
+    import hashlib
+    import shutil
+    import tarfile
+    import urllib.request
+    import zipfile
     exe = _server_exe()
     if exe:
         return exe
@@ -317,6 +334,7 @@ def get_llama():
 
 def get_model(stall=300):
     """The language model file, downloaded the first time with progress shown."""
+    import threading
     from huggingface_hub import HfApi, constants, hf_hub_download, try_to_load_from_cache
     from .transcribe import folder_bytes
     cached = try_to_load_from_cache(MODEL_REPO, MODEL_FILE)
@@ -372,6 +390,9 @@ class Server:
         raise RuntimeError("The summary engine would not start. The log has the details.")
 
     def start(self, gpu):
+        import socket
+        import subprocess
+        import urllib.request
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
@@ -397,6 +418,7 @@ class Server:
         return False
 
     def ask(self, system, user, max_tokens, schema=None):
+        import urllib.request
         body = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                 "temperature": 0, "max_tokens": max_tokens}
         if schema:
@@ -415,6 +437,7 @@ class Server:
         raise RuntimeError("The summary engine stopped answering. The log has the details.")
 
     def close(self):
+        import subprocess
         if self.proc is not None and self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -423,10 +446,31 @@ class Server:
                 self.proc.kill()
 
 
+def write_announcement(server, lang, alone):
+    """The Announce recording note in lang. After the notes, a failure here is only logged:
+    the notes are what was asked for."""
+    from . import announce
+    try:
+        text = announce.translate(server.ask, announce.note("en"), lang)
+        if text:
+            say("Announcement written in %s" % lang)
+            emit(state="Announce", language=lang, text=text)
+    except Exception as e:
+        if alone:
+            raise
+        say("Announcement in %s failed: %r" % (lang, e))
+
+
 def main(argv=None):
+    import threading
     from . import transcript
-    args = argv or sys.argv[1:]
-    srt, out = args[:2]
+    args = list(argv or sys.argv[1:])
+    lang = None
+    if "--announce" in args:
+        i = args.index("--announce")
+        lang = args[i + 1]
+        del args[i:i + 2]
+    srt, out = ([a for a in args if not a.startswith("--")] + [None, None])[:2]
     begin = time.time()
     server = None
 
@@ -440,16 +484,19 @@ def main(argv=None):
         threading.Thread(target=parent_gone, daemon=True).start()
     try:
         keep_awake()
-        segs = transcript.parse_srt(Path(srt).read_text(encoding="utf-8"))
-        say("=== Notes for %s ===" % Path(srt).name)
+        segs = transcript.parse_srt(Path(srt).read_text(encoding="utf-8")) if srt else None
+        say("=== Notes for %s ===" % Path(srt).name if srt else "=== Announcement in %s ===" % lang)
         emit(state="Working", part=0, parts=0)
         exe, model = get_llama(), get_model()
         emit(state="Working", part=0, parts=0)
         server = Server(exe, model)
-        n = analyse(segs, server.ask, lambda part, parts: emit(state="Working", part=part, parts=parts))
-        n["model"] = MODEL_FILE
-        Path(out).write_text(json.dumps(n, ensure_ascii=False), encoding="utf-8")
-        say("Notes ready in %.0f s: %d to-dos, %d waiting, %d topics" % (time.time() - begin, len(n["todos"]), len(n["waiting"]), len(n["topics"])))
+        if srt:
+            n = analyse(segs, server.ask, lambda part, parts: emit(state="Working", part=part, parts=parts))
+            n["model"] = MODEL_FILE
+            Path(out).write_text(json.dumps(n, ensure_ascii=False), encoding="utf-8")
+            say("Notes ready in %.0f s: %d to-dos, %d waiting, %d topics" % (time.time() - begin, len(n["todos"]), len(n["waiting"]), len(n["topics"])))
+        if lang:
+            write_announcement(server, lang, alone=not srt)
         emit(state="Done")
     except Exception as e:
         say("Notes failed: %r" % e)

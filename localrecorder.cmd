@@ -8,6 +8,7 @@ rem   localrecorder.cmd            start the app
 rem   localrecorder.cmd toggle     start or stop recording (bind this to a key)
 setlocal EnableExtensions
 
+set "SELF=%~f0"
 set "APP=%~dp0"
 set "APP=%APP:~0,-1%"
 if defined LOCALRECORDER_HOME (set "DATA=%LOCALRECORDER_HOME%") else (set "DATA=%LOCALAPPDATA%\LocalRecorder")
@@ -20,13 +21,18 @@ rem Copy, never hardlink: OneDrive's cloud-file filter refuses uv's hardlinks (o
 if not defined UV_LINK_MODE set "UV_LINK_MODE=copy"
 
 rem The shortcut must answer fast: once set up, skip uv.
-if /i "%~1"=="toggle" if exist "%ENV%\Scripts\pythonw.exe" (
-  start "" "%ENV%\Scripts\pythonw.exe" -m localrecorder %*
-  exit /b 0
-)
+if /i "%~1"=="toggle" if exist "%ENV%\Scripts\pythonw.exe" goto :run
+rem The first start runs uv in the background through this file, while the slides show.
+if "%~1"=="__sync" goto :sync_child
 
+title Local Recorder
 echo Starting Local Recorder...
 echo This window closes by itself.
+
+rem Nothing changed since the last sync (the same uv.lock and pyproject.toml): no need for uv,
+rem which takes a moment to find and to ask. A new env has no copies, so it is synced.
+set "SYNCED=%ENV%\synced"
+if exist "%ENV%\Scripts\pythonw.exe" fc /b "%APP%\uv.lock" "%SYNCED%\uv.lock" >nul 2>&1 && fc /b "%APP%\pyproject.toml" "%SYNCED%\pyproject.toml" >nul 2>&1 && goto :run
 
 set "UV=%DATA%\uv\uv.exe"
 where uv >nul 2>&1 && for /f "delims=" %%u in ('where uv') do if not exist "%UV%" set "UV=%%u"
@@ -58,19 +64,84 @@ rmdir /s /q "%TMPD%"
 set "UV=%DATA%\uv\uv.exe"
 
 :have_uv
-if not exist "%ENV%\Scripts\pythonw.exe" (
-  echo.
-  echo The first start takes a few minutes: it gets Python and the app's libraries.
+set SYNC="%UV%" sync --project "%APP%" --extra transcribe --python 3.12 --quiet
+if exist "%ENV%\Scripts\pythonw.exe" (
+  %SYNC% >>"%LOG%" 2>&1
+) else (
   echo %DATE% %TIME% First start: getting Python and the app's libraries>>"%LOG%"
+  call :slides
 )
-"%UV%" sync --project "%APP%" --extra transcribe --python 3.12 --quiet >>"%LOG%" 2>&1
 if errorlevel 1 (
   echo Setup failed. The details are in:
   echo   %LOG%
   goto :fail
 )
-start "" "%ENV%\Scripts\pythonw.exe" -m localrecorder %*
+if not exist "%SYNCED%" mkdir "%SYNCED%"
+copy /y "%APP%\uv.lock" "%SYNCED%\uv.lock" >nul
+copy /y "%APP%\pyproject.toml" "%SYNCED%\pyproject.toml" >nul
+:run
+call :find_python
+start "" "%PYW%" -m localrecorder %*
 exit /b 0
+
+rem The first start takes a few minutes: slides say what the app does meanwhile. One slide
+rem every 8 seconds, from firststart.txt; the spinner and the clock show it still works.
+:slides
+set "DONE=%DATA%\setup.done"
+set "SLIDES=%APP%\src\localrecorder\firststart.txt"
+if exist "%DONE%" del "%DONE%"
+start "" /b cmd /d /c ""%SELF%" __sync"
+set "LAST=1"
+for /f "usebackq eol=# tokens=1 delims=|" %%a in ("%SLIDES%") do set "LAST=%%a"
+set /a SEC=0
+:slide
+if exist "%DONE%" goto :slides_done
+set /a N=SEC/8 %% LAST + 1, M=SEC/60, S=SEC %% 60, K=SEC %% 4
+if %S% lss 10 set "S=0%S%"
+if %K%==0 set "SP=-"
+if %K%==1 set "SP=\"
+if %K%==2 set "SP=^|"
+if %K%==3 set "SP=/"
+if exist "%ENV%\Scripts\python.exe" (set "STEP=getting libraries") else (set "STEP=getting Python")
+cls
+echo.
+echo  Local Recorder  [ %SP% ]  %STEP%   %M%:%S%
+echo  ------------------------------------------------------
+echo.
+for /f "usebackq eol=# tokens=1* delims=|" %%a in ("%SLIDES%") do if "%%a"=="%N%t" echo    %%b
+echo.
+for /f "usebackq eol=# tokens=1* delims=|" %%a in ("%SLIDES%") do if "%%a"=="%N%" echo    %%b
+echo.
+echo  ------------------------------------------------------
+echo    %N% of %LAST%                     This window closes by itself.
+ping -n 2 127.0.0.1 >nul
+set /a SEC+=1
+goto :slide
+:slides_done
+set /p RC=<"%DONE%"
+del "%DONE%"
+cls
+exit /b %RC%
+
+:find_python
+rem The env's own Python, started directly: the env's pythonw.exe is a redirector that starts it
+rem anyway and costs most of a second. __PYVENV_LAUNCHER__ tells it which env it runs in, as the
+rem redirector does; set only now, so uv never sees it. Without pyvenv.cfg's home, the redirector.
+set "PYW=%ENV%\Scripts\pythonw.exe"
+if not exist "%ENV%\pyvenv.cfg" exit /b 0
+for /f "usebackq tokens=1,* delims== " %%a in ("%ENV%\pyvenv.cfg") do (
+  if /i "%%a"=="home" if exist "%%b\pythonw.exe" (
+    set "PYW=%%b\pythonw.exe"
+    set "__PYVENV_LAUNCHER__=%ENV%\Scripts\pythonw.exe"
+  )
+)
+exit /b 0
+
+:sync_child
+%SYNC% >>"%LOG%" 2>&1
+>"%DONE%.tmp" echo %ERRORLEVEL%
+move /y "%DONE%.tmp" "%DONE%" >nul
+exit /b
 
 :download_failed
 echo Could not download uv. Is this PC online, and may it reach github.com?

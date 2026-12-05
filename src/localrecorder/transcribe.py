@@ -6,7 +6,7 @@ The left channel is what the user heard (Others), the right channel their microp
 no speaker detection is needed. Progress goes to stdout, one JSON object per line:
 
     {"state": "Working", "percent": 0-100, "step": 1-4, "detail": ..., "download": ...}
-    {"state": "Done"} / {"state": "Error", "detail": ...}
+    {"state": "Done", "language": "sv"} / {"state": "Error", "detail": ...}
 
 Steps: 1 get and load the speech model, 2 find where people speak, 3 write down what others
 said, 4 write down what you said. Each side is saved as a part when written down, so a new try
@@ -19,7 +19,6 @@ finder (Silero VAD) without them.
 """
 import argparse
 import fnmatch
-import hashlib
 import json
 import os
 import sys
@@ -139,6 +138,7 @@ def part_paths(wav, work_dir, model_name):
     recording, its size and time, and the model, so a part never belongs to another file."""
     st = os.stat(wav)
     key = "%s|%d|%d|%s" % (os.path.abspath(wav).lower(), st.st_size, int(st.st_mtime), model_name)
+    import hashlib   # here: the app imports this module for thread_count, and OpenSSL loads slowly
     name = hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
     folder = Path(work_dir) / "parts"
     return {speaker: folder / ("%s.%s.tsv" % (name, speaker)) for speaker in ("Others", "Me")}
@@ -474,7 +474,7 @@ def main(wav, out, hint="", model_name=None, work_dir=None, threads=None):
         except OSError:
             pass
     say("Transcript ready: %d lines" % len(cleaned))
-    emit(state="Done", percent=100, step=4, detail="Transcript ready")
+    emit(state="Done", percent=100, step=4, detail="Transcript ready", language=language or "")
 
 
 def cli(argv=None):

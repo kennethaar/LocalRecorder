@@ -1,5 +1,6 @@
 """What the screens say in each state. Pure functions, so tests can check the words the user sees
 without opening a window."""
+import sys
 from dataclasses import dataclass
 
 LIMIT_MIN = 240        # a session stops after 4 hours unless the user keeps it going
@@ -8,44 +9,55 @@ WARN_BEFORE_MIN = 30
 
 @dataclass
 class Lines:
+    """The panel, one row (Panel C, 2026-12-05): status (the time while recording), hint (a
+    line in the meters' place; none: the meters), the buttons, and whether Bookmark shows. The
+    shortcuts are the buttons' tooltips, not words on the panel. Telling the others is the
+    banner under the row, not a button in it."""
     status: str
     hint: str = ""
-    primary: str = "Start recording"
+    primary: str = "Record"
     second: str = ""
+    bookmark: bool = False
 
 
-def panel_lines(state: str, shortcut: str) -> Lines:
-    """shortcut: "" where the app cannot set one up, so none is offered."""
+def panel_lines(state: str) -> Lines:
     if state == "Ready":
-        return Lines("Ready to record", "Or press " + shortcut if shortcut else "")
+        return Lines("Not recording")
     if state == "Starting":
-        return Lines("Starting...", "Stop: " + shortcut if shortcut else "", "Stop")
+        return Lines("Starting...", "", "Stop")
     if state == "Saving":
         return Lines("Saving...", "Keep the app open until it is saved.", "Stop")
     return Lines(state)
 
 
-def recording_lines(elapsed: str, shortcut: str, phase: str, stop_at: int = LIMIT_MIN, app: str = "",
-                    ends_in: int = 0) -> Lines:
-    """phase: "" normally; "Started" when it started for a call (Discard while the call is on);
+def recording_lines(elapsed: str, phase: str, stop_at: int = LIMIT_MIN, app: str = "", ends_in: int = 0) -> Lines:
+    """phase: "" normally; "Started" when it started for a call (Discard in Bookmark's place);
     "Ending" when that call ended and it stops by itself in ends_in seconds; "Ended" when a call
     ended during a recording started by hand; "Limit" half an hour before the time limit;
     "Next" when a full file goes on in a new part; "Again" when a part stopped early during a
     call and a new one started."""
-    status = "Recording  " + elapsed
     if phase == "Started":
-        return Lines(status, "Started for the call in %s" % app if app else "Started for the call", "Stop", "Discard")
+        return Lines(elapsed, "Started for the call in %s" % app if app else "Started for the call", "Stop", "Discard")
     if phase == "Ending":
-        return Lines(status, "The call ended. Stops in %d:%02d" % (ends_in // 60, ends_in % 60), "Stop now", "Keep going")
+        return Lines(elapsed, "The call ended. Stops in %d:%02d" % (ends_in // 60, ends_in % 60), "Stop now", "Keep going")
     if phase == "Ended":
-        return Lines(status, "The call ended. Stop to save.", "Stop")
+        return Lines(elapsed, "The call ended. Stop to save.", "Stop", "", True)
     if phase == "Limit":
-        return Lines(status, "Stops at %s. Keep going?" % limit_clock(stop_at), "Stop", "Keep going")
+        return Lines(elapsed, "Stops at %s. Keep going?" % limit_clock(stop_at), "Stop", "Keep going")
     if phase == "Next":
-        return Lines(status, "Goes on in a new part: a file holds 5 hours", "Stop")
+        return Lines(elapsed, "Goes on in a new part: a file holds 5 hours", "Stop", "", True)
     if phase == "Again":
-        return Lines(status, "Started again: the last part stopped early", "Stop")
-    return Lines(status, "Stop: " + shortcut if shortcut else "", "Stop")
+        return Lines(elapsed, "Started again: the last part stopped early", "Stop", "", True)
+    return Lines(elapsed, "", "Stop", "", True)
+
+
+# The banner under the panel's row, on every recording until Copy notice or its × (2026-12-05).
+ANNOUNCE_BANNER = "Tell others you're recording."
+COPY_NOTICE = "Copy notice"
+
+
+def bookmark_button(count: int) -> str:
+    return "Bookmark · %d" % count if count else "Bookmark"
 
 
 def limit_step(minutes: float, stop_at: int, warned: bool) -> str:
@@ -108,19 +120,12 @@ def update_message(version: str) -> str:
     return "Version %s is out. Click to get it." % version
 
 
-def tell_line(copied: bool, marks: int) -> str:
-    """The panel's links while recording: Tell the others (or what to do with the copied
-    notice), and Mark this with how many marks so far."""
-    tell = "Copied. Paste it in the meeting chat (Ctrl+V)." if copied else "<a href='tell'>Tell the others</a>"
-    return "%s &nbsp;·&nbsp; <a href='mark'>Mark this</a>%s" % (tell, " (%d)" % marks if marks else "")
-
-
 def mark_tip(at: str, speaker: str, text: str, pressed: str) -> str:
-    """Over a mark's ▼: its time and the first words of its line. pressed: when it was
+    """Over a bookmark on the timeline: its time and the first words of its line. pressed: when it was
     pressed, if the mark moved back from there to where the line starts; else ""."""
     words = text.split()
     line = " ".join(words[:10]) + ("…" if len(words) > 10 else "")
-    tip = "★ %s &nbsp;<b>%s:</b> %s" % (at, speaker, line)
+    tip = "Bookmark %s &nbsp;<b>%s:</b> %s" % (at, speaker, line)
     if pressed:
         tip += "<br>Pressed at %s; moved back to where this line starts. Drag to change." % pressed
     return tip
@@ -146,7 +151,7 @@ def player_hint(recording: bool) -> str:
     """Playing back during a call would put the clip into the new recording's Others side."""
     if recording:
         return "Playback waits until the recording stops, or it would be recorded too."
-    return "Click a line to hear it"
+    return ""
 
 
 def match_count(index: int, total: int, query: str) -> str:
@@ -171,7 +176,7 @@ def search_summary(query: str, lines: int, meetings: int, similar: int = 0) -> s
 
 
 def notes_status(status: str, part: int, parts: int, download: str = "", error: str = "") -> str:
-    """The Summary tab before its notes are there. status: "" (none yet), waiting, busy, failed."""
+    """The notes before they are there. status: "" (none yet), waiting, busy, failed."""
     if status == "waiting":
         return "The summary is written after the transcript. It starts by itself."
     if status == "busy":
@@ -199,24 +204,67 @@ SIMILAR_LOOKING = "Looking for lines that may be about it..."
 
 TRAY_TOAST = ("Local Recorder", "Still running in the tray.")
 
+# The panel's Hide button (Hide A, 2026-12-05): with a tray the panel has no X, and each time it is
+# hidden a note by the clock says where the app went (Windows 11 tucks new tray icons behind ^).
+HIDE_TIP = "Hide. It keeps running in the tray (^ by the clock). Click the red dot to bring it back."
+HIDDEN_NOTE = "Still running in the tray.\nClick the red dot (^ by the clock) to bring it back."
+
+BOOKMARKS_HEADING = "Bookmarks"
+SUMMARIZE_AGAIN = ("Summarize again", "Write a new summary and to-dos? They replace the ones you have now, ticks too.")
+
+
+def bookmark_line(text: str) -> str:
+    """A bookmark in the notes: the first words of its line."""
+    words = text.split()
+    return " ".join(words[:8]) + ("…" if len(words) > 8 else "")
+
+
+def slides():
+    """[(title, [lines])] from firststart.txt: the first-start slides, and Help's why."""
+    from pathlib import Path
+    out = {}
+    for row in (Path(__file__).with_name("firststart.txt")).read_text(encoding="utf-8").splitlines():
+        if row and not row.startswith("#"):
+            key, text = row.split("|", 1)
+            title, body = out.get(key.rstrip("t"), ("", []))
+            out[key.rstrip("t")] = (text, body) if key.endswith("t") else (title, body + [text])
+    return list(out.values())
+
+
+def copy_notes_label(fmt: str) -> str:
+    """Copy notes says what it copies: "Copy as email", "Copy for Logseq"."""
+    return "Copy as email" if fmt == "Email" else "Copy for " + fmt
+
+
+TRASH = "Recycle Bin" if sys.platform == "win32" else "Trash"   # where Uninstall moves things
+
+
+def uninstall_lines(trash: str, models_size: str, folder: str) -> dict:
+    """The Uninstall window: what goes (to the Trash, so it can be got back), the one choice, and
+    that the recordings stay. models_size: "" when no models are on this PC (then no choice)."""
+    return {"title": "Uninstall Local Recorder",
+            "what": "Moves the app and its settings to the %s." % trash,
+            "models": "Also the models (%s)" % models_size if models_size else "",
+            "stays": "Your recordings stay in %s." % folder,
+            "go": "Uninstall"}
+
+
+def uninstall_left(trash: str, left: list) -> str:
+    """After Uninstall: what stayed, because it holds the recordings or could not go to the Trash."""
+    return "These are still here: they hold your recordings, or could not be moved to the %s.\n\n%s" % (
+        trash, "\n".join(left))
+
 
 def help_html(version: str, shortcut: str) -> str:
-    """The Help window. shortcut: "" where there is none (then Ctrl+Alt+M is not offered either)."""
-    press = " Or press <b>%s</b>." % shortcut if shortcut else ""
-    again = "Press it again, or Stop." if shortcut else "Click Stop."
-    mark = " (or Ctrl+Alt+M)" if shortcut else ""
-    return (
-        "<b>Local Recorder %s</b><p>Record your calls. Get a transcript. "
-        "Your calls never leave your PC, so transcripts take a while.</p>"
-        "<ol><li>Join a call: recording starts by itself (Discard if you do not want it).%s</li><li>%s</li>"
-        "<li>The transcript and a summary with to-dos are written for you; the meeting opens on "
-        "its summary when it is ready. Click any line of the transcript to hear the call from there. "
-        "Space plays and pauses.</li></ol>"
-        "<p><b>Mark this</b> on the panel%s marks a moment you need; the transcript shows it.</p>"
-        "<p><b>Search</b> in this menu finds words in every transcript; Ctrl+F searches the one you have open.</p>"
-        "<p><b>Others</b> is what your speakers played, or in a call only the call app. <b>Me</b> is your "
-        "microphone. A bar stays empty while someone talks? Pick the right device in Settings.</p>"
-        "<p>The others are not told automatically: click <b>Tell the others</b> on the panel.</p>"
-        "<p>Once a week it asks GitHub if there is a new version.</p>"
-        "<p>Coming as plugins: speaker names, GPU speed.</p>"
-    ) % (version, press, again, mark)
+    """The Help window: why (the first slide), then how, one row each. shortcut: "" where there
+    is none (then Ctrl+Alt+M is not offered either)."""
+    title, body = slides()[0]
+    record = "<b>%s</b> starts and stops." % shortcut if shortcut else "Or click <b>Record</b>."
+    mark = " (%s)" % "Ctrl+Alt+M" if shortcut else ""
+    rows = (("Record", "Join a call: it starts by itself. " + record),
+            ("Read", "The summary opens when it is ready. Click a line to hear it."),
+            ("Find", "<b>Bookmark</b>%s keeps a moment. <b>Search</b> finds words in every call." % mark),
+            ("Ask first", "<b>Copy notice</b>, on the banner or in the menu, copies a short notice for the meeting chat."))
+    return ("<b>Local Recorder %s</b><p><b>%s.</b><br>%s</p><table cellspacing='4'>%s</table>"
+            % (version, title[0] + title[1:].lower().replace(" pc", " PC"), " ".join(body),
+               "".join("<tr><td><b>%s</b>&nbsp;&nbsp;</td><td>%s</td></tr>" % r for r in rows)))

@@ -7,8 +7,8 @@ transcript is written it becomes the same name with .m4a (audio.py), which the W
 does not read.
 """
 import datetime
+import os
 import re
-import secrets
 from pathlib import Path
 
 _BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
@@ -24,7 +24,7 @@ def clean_title(title: str) -> str:
 
 def new_recording(folder: Path, title: str = "", now: datetime.datetime | None = None) -> Path:
     now = now or datetime.datetime.now()
-    rid = secrets.token_hex(4).upper()
+    rid = os.urandom(4).hex().upper()   # not secrets: it loads OpenSSL, a slow start on Windows
     return Path(folder) / ("%s - %s - %s.partial.wav" % (now.strftime("%Y-%m-%d %H%M%S"), clean_title(title), rid))
 
 

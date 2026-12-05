@@ -4,11 +4,11 @@ itself is not changed. It is read a tenth of a second at a time, so a 4-hour rec
 once. WAV or M4A."""
 import threading
 
-import numpy as np
-
 from . import audio
 
 BLOCK_SECONDS = 0.1
+MEASURE_AFTER = 1.0   # s
+_starting = threading.Lock()
 
 
 def speakers(rate):
@@ -20,20 +20,26 @@ def speakers(rate):
 class Player:
     def __init__(self, path, output=None):
         self.path = str(path)
-        src = audio.open_source(self.path)
-        self.rate, self.frames = src.rate, src.frames
-        src.close()
+        self.rate, self.frames = audio.length(self.path)   # the header only: the window opens at once
         self.output = output or (lambda: speakers(self.rate))
-        # (Others, Me): measured as soon as it opens, in the background, so it is ready before
-        # a line is clicked.
+        # (Others, Me): measured in the background, so it is ready before a line is clicked; a
+        # moment after it opens, so the window is not slowed while it is built. The first play
+        # starts it at once.
         self.gains = None
         self._measured = threading.Thread(target=self._measure, daemon=True)
-        self._measured.start()
+        self._start_measure = threading.Timer(MEASURE_AFTER, self._measure_now)
+        self._start_measure.daemon = True
+        self._start_measure.start()
         self.duration = self.frames / self.rate
         self._pos = 0          # frames
         self._stop = threading.Event()
         self._thread = None
         self.error = ""
+
+    def _measure_now(self):
+        with _starting:
+            if not self._measured.is_alive() and self._measured.ident is None:
+                self._measured.start()
 
     @property
     def position(self):
@@ -50,6 +56,7 @@ class Player:
             self._pos = int(max(0.0, min(seconds, self.duration)) * self.rate)
         if self._pos >= self.frames:
             self._pos = 0
+        self._measure_now()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, args=(self._stop,), daemon=True)
         self._thread.start()
@@ -72,7 +79,11 @@ class Player:
         """Stops and closes the file, so it can be renamed (Windows will not rename an open
         file). Playing again opens it at self.path."""
         self.pause()
-        self._measured.join()
+        self._start_measure.cancel()
+        with _starting:
+            started = self._measured.ident is not None
+        if started:
+            self._measured.join()
 
     def _run(self, stop):
         try:
@@ -96,6 +107,7 @@ class Player:
             self.gains = (1.0, 1.0)
 
     def _feed(self, out, stop):
+        import numpy as np   # here: the window opens before numpy has loaded
         block = int(self.rate * BLOCK_SECONDS)
         self._measured.join()
         src = audio.open_source(self.path)

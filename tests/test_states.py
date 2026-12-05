@@ -2,16 +2,26 @@
 from localrecorder import shortcut, states
 
 
-def test_ready_panel_says_how_to_start():
-    v = states.panel_lines("Ready", "Ctrl+Alt+R")
-    assert (v.status, v.hint, v.primary, v.second) == ("Ready to record", "Or press Ctrl+Alt+R", "Start recording", "")
+def test_ready_panel_has_one_record_button():
+    v = states.panel_lines("Ready")
+    assert (v.status, v.hint, v.primary, v.second, v.bookmark) == ("Not recording", "", "Record", "", False)
 
 
-def test_recording_panel_has_one_button_until_the_limit_nears():
-    v = states.recording_lines("00:12:03", "Ctrl+Alt+R", "")
-    assert (v.status, v.hint, v.primary, v.second) == ("Recording  00:12:03", "Stop: Ctrl+Alt+R", "Stop", "")
-    v = states.recording_lines("03:30:00", "Ctrl+Alt+R", "Limit", 240)
-    assert (v.hint, v.second) == ("Stops at 4:00. Keep going?", "Keep going")
+def test_recording_panel_has_bookmark_and_stop_until_the_limit_nears():
+    v = states.recording_lines("00:12:03", "")
+    assert (v.status, v.hint, v.primary, v.second, v.bookmark) == ("00:12:03", "", "Stop", "", True)
+    v = states.recording_lines("03:30:00", "Limit", 240)
+    assert (v.hint, v.primary, v.second, v.bookmark) == ("Stops at 4:00. Keep going?", "Stop", "Keep going", False)
+
+
+def test_the_banner_says_tell_others_and_copy_notice():
+    assert states.ANNOUNCE_BANNER == "Tell others you're recording."
+    assert states.COPY_NOTICE == "Copy notice"
+
+
+def test_bookmark_counts_what_was_bookmarked():
+    assert states.bookmark_button(0) == "Bookmark"
+    assert states.bookmark_button(2) == "Bookmark · 2"
 
 
 def test_time_limit_warns_once_then_stops():
@@ -55,7 +65,7 @@ def test_player_time_is_short_for_short_calls_and_has_hours_for_long_ones():
 
 
 def test_playback_waits_while_recording():
-    assert states.player_hint(recording=False) == "Click a line to hear it"
+    assert states.player_hint(recording=False) == ""
     assert states.player_hint(recording=True) == "Playback waits until the recording stops, or it would be recorded too."
 
 
@@ -70,35 +80,40 @@ def test_first_close_says_the_app_is_still_in_the_tray():
     assert states.TRAY_TOAST == ("Local Recorder", "Still running in the tray.")
 
 
-def test_without_a_working_shortcut_the_panel_offers_none():
-    assert states.panel_lines("Ready", "").hint == ""
-    assert states.panel_lines("Starting", "").hint == ""
-    assert states.recording_lines("00:00:05", "", "").hint == ""
+def test_the_shortcuts_are_tooltips_not_words_on_the_panel():
+    assert states.panel_lines("Ready").hint == ""
+    assert states.panel_lines("Starting").hint == ""
+    assert states.recording_lines("00:00:05", "").hint == ""
 
 
-def test_help_says_local_is_private_but_slow_and_names_the_shortcut_only_when_it_works():
-    assert "Your calls never leave your PC, so transcripts take a while." in states.help_html("0.5.0", "")
-    assert "Ctrl+Alt+R" not in states.help_html("0.5.0", "")
-    assert "Ctrl+Alt+R" in states.help_html("0.5.0", "Ctrl+Alt+R")
+def _plain(html):
+    import re
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
 
 
-def test_help_says_the_app_asks_github_once_a_week():
-    assert "Once a week it asks GitHub if there is a new version." in states.help_html("0.7.0", "")
+def test_help_starts_with_why_in_the_words_of_the_first_slide():
+    title, body = states.slides()[0]
+    assert title == "YOUR CALLS NEVER LEAVE THIS PC"
+    text = _plain(states.help_html("0.10.0", ""))
+    assert text.index("Your calls never leave this PC.") < text.index("Record ")
+    assert " ".join(body) in text
 
 
-def test_help_explains_mark_this_and_names_its_shortcut_only_when_it_works():
-    assert "<b>Mark this</b> on the panel marks a moment" in states.help_html("0.7.0", "")
-    assert "Ctrl+Alt+M" not in states.help_html("0.7.0", "")
-    assert "Ctrl+Alt+M" in states.help_html("0.7.0", "Ctrl+Alt+R")
+def test_help_then_says_how_in_four_rows():
+    text = _plain(states.help_html("0.10.0", "Ctrl+Alt+R"))
+    rows = ["Record", "Read", "Find", "Ask first"]
+    assert [text.index(r + " ") for r in rows] == sorted(text.index(r + " ") for r in rows)
+    assert "Copy notice" in text and "Search" in text and "Bookmark" in text
+    assert "Announce recording" not in text and "on the banner or in the menu" in text
+    assert "Tell the others" not in text and "Mark this" not in text
+    assert len(text.split()) < 110     # short: it was over 200 words
 
 
-def test_help_names_the_plugins_that_are_coming():
-    assert "Coming as plugins: speaker names, GPU speed." in states.help_html("0.9.0", "")
-
-
-def test_help_says_the_summary_opens_by_itself():
-    assert "opens on its summary when it is ready" in states.help_html("0.9.0", "")
-    assert "to-dos" in states.help_html("0.9.0", "")
+def test_help_names_the_shortcuts_only_where_they_work():
+    assert "Ctrl+Alt+R" not in states.help_html("0.10.0", "")
+    assert "Ctrl+Alt+M" not in states.help_html("0.10.0", "")
+    assert "Ctrl+Alt+R" in states.help_html("0.10.0", "Ctrl+Alt+R")
+    assert "Ctrl+Alt+M" in states.help_html("0.10.0", "Ctrl+Alt+R")
 
 
 def test_summary_tab_says_how_far_the_summary_is():

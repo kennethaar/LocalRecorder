@@ -34,8 +34,14 @@ def key_code(text: str) -> int:
 
 
 def available() -> bool:
-    """False where the app cannot set up the shortcut, so it is not offered."""
-    return sys.platform != "win32"
+    """False where the app cannot set up the shortcut, so it is not offered. Windows: winkeys.py,
+    set up each time the app starts. Linux: registered with KDE, or a command to bind."""
+    return True
+
+
+def changeable() -> bool:
+    """Settings offers Change... only where it opens somewhere to change the keys: KDE's page."""
+    return sys.platform != "win32" and is_kde()
 
 
 def toggle_command(what="toggle") -> list[str]:
@@ -95,6 +101,17 @@ def _register(component, name, what, keys) -> tuple[bool, str]:
         return True, "registered with KDE"
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         return False, str(e)
+
+
+def unregister_all() -> None:
+    """Uninstall: KDE forgets both shortcuts. Elsewhere there is nothing to forget."""
+    if sys.platform == "win32" or not is_kde():
+        return
+    for component in (COMPONENT, MARK_COMPONENT):
+        try:
+            _gdbus("unregister", "'%s'" % component, "'_launch'")
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def open_settings(keys: str) -> None:

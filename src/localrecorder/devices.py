@@ -1,11 +1,10 @@
 """Microphones and speakers, through SoundCard: WASAPI on Windows, PulseAudio (PipeWire's pulse
 server) on Linux. The same code records the speakers on both: a speaker's loopback is a
 microphone that hears what it plays."""
+import math
 import sys
 import threading
 from dataclasses import dataclass
-
-import numpy as np
 
 
 @dataclass
@@ -85,7 +84,7 @@ def level(peak: float) -> int:
     """0-100 over -60..0 dB, so speech fills most of a bar and room noise stays near 0."""
     if peak <= 0.001:
         return 0
-    return int(max(0, min(100, round((20 * np.log10(peak) + 60) / 60 * 100))))
+    return int(max(0, min(100, round((20 * math.log10(peak) + 60) / 60 * 100))))
 
 
 class Meter:
@@ -111,7 +110,7 @@ class Meter:
             with dev.recorder(samplerate=48000, channels=2, blocksize=960) as r:
                 while self.running:
                     data = r.record(numframes=960)
-                    p = float(np.max(np.abs(data))) if data.size else 0.0
+                    p = float(abs(data).max()) if data.size else 0.0
                     self.peak = max(self.peak, p)
         except Exception as e:
             self.error = str(e)

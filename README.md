@@ -1,38 +1,65 @@
 # Local Recorder
 
-Record your calls. Get a transcript and a summary with your to-dos. Your calls never leave your PC.
+Your calls never leave your PC. Record them, and get a summary with your to-dos, what you wait
+for and the moments you bookmarked, all made on your PC: no cloud, no account. The whole
+transcript too.
 
 For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discord, and others.
 
-![The transcript window](docs/transcript.png)
+![The summary of a call, with the to-dos](docs/summary.png)
 
 ## Use it
 
 1. Join a call: recording starts by itself, and the panel shows it. **Discard** if you do not
-   want it. Or press **Ctrl+Alt+R**, or **Start recording** on the panel.
+   want it. Or press **Ctrl+Alt+R**, or **Record** on the panel.
 2. Press it again, or **Stop**.
-3. The transcript is written for you and opens on its **Summary** when it is ready: what the
-   meeting was about, the to-dos and what you wait for, ticked off as you go. Click any line,
-   or a to-do's time, to hear the call from there.
+3. The summary opens when it is ready: what the meeting was about, your to-dos and what you
+   wait for, ticked off as you go, and your bookmarks. The transcript is beside it. Click a
+   to-do's time, or any line, to hear the call from there.
 
 ![The panel while recording](docs/panel.png)
 
 - **Me** is your microphone, **Others** is the call. In a call it records only the call app,
   so music and notification sounds stay out. Wrong device? **Settings**.
-- **Mark this** on the panel (or Ctrl+Alt+M on Linux) marks a moment you need. The transcript
-  shows it, and jumps between marks.
+- **Bookmark** on the panel (or Ctrl+Alt+M) keeps a moment you need. The notes list it, and
+  the transcript shows it on the timeline.
+- Ctrl+Alt+R and Ctrl+Alt+M work on Windows and Linux, unless another app holds them (such
+  as the old MeetingRecorder). Then the buttons on the panel do the same.
 - **Search** in the tray menu finds words in every transcript, and lines that mean the same:
   *doctor* finds "emails from the hospital", in any language.
-- **Copy text** in a transcript copies all of it, to paste anywhere.
+- **Copy as email**, above the notes, copies the summary and to-dos. Its arrow picks GroupToDo,
+  Logseq or Obsidian instead, and the button says so from then on: **Copy for Logseq**.
+- **Copy transcript**, above the transcript, copies all of it, to paste anywhere.
 
-Your own voice and the others' are recorded on separate sides, so the transcript always knows
-who said what. No guessing between speakers.
+![The transcript, with a bookmark and the to-dos tagged](docs/transcript.png)
+
+Your own voice and the others' are recorded on separate sides, so the to-dos know who promised
+what, and the transcript who said what. No guessing between speakers.
 
 ## Ask first
 
 Recording a call without telling the others is against the law in many places, and impolite
-everywhere. The app does not tell them for you: click **Tell the others** on the panel, and it
-copies a short note to paste in the meeting chat. Asking is your job.
+everywhere. Each recording starts with a banner on the panel, *Tell others you're
+recording.* **Copy notice** copies a short notice to paste in the meeting chat; × closes the
+banner. **Copy notice** in the menu (⋯) copies it again. Change the notice in Settings. It comes in English, Swedish, Norwegian, Danish,
+Finnish, Icelandic, Estonian, Latvian, Lithuanian and German; for any other language your
+calls are in, the local AI writes one. The app copies the one in your calls' language. Asking
+is still your job.
+
+## Words used
+
+| Word | What it means |
+| --- | --- |
+| **Panel** | The slim window that shows a recording: the time, a meter per side, Bookmark and Stop. |
+| **Me** | Your microphone. The right side of the recording. |
+| **Others** | The call: what your speakers play, or only the call app. The left side. |
+| **Bookmark** | A moment you marked while recording. The summary lists it; the transcript shows it on the timeline. |
+| **Notice** | The short text **Copy notice** copies, to tell the others in the meeting chat that you record. |
+| **Discard** | Throws away a recording that started by itself for a call you did not want recorded. |
+| **Summary** | What the meeting was about, written on your PC after the call. |
+| **To-do** | Something you promised to do. Tick it off in the summary. |
+| **Waiting for** | Something someone else promised you. |
+| **Transcript** | Every word of the call: who said it, and when. Saved as `.txt` and `.srt`. |
 
 ## Install
 
@@ -42,7 +69,8 @@ Download this folder (**Code > Download ZIP** above, then unzip it), and run:
 - **Linux:** `./localrecorder`
 
 No admin rights are needed, and nothing is installed system-wide. The first start fetches a
-private Python and the app's libraries; the first transcript downloads the speech model.
+private Python and the app's libraries, which takes a few minutes; the window shows what the
+app does while you wait. The first transcript downloads the speech model.
 
 **You need:**
 
@@ -50,9 +78,7 @@ private Python and the app's libraries; the first transcript downloads the speec
 - About 5 GB of free disk for the app and models (English uses a speech model of 1.6 GB, other
   languages a second of 2.9 GB), plus about 700 MB per hour of recording until it is transcribed,
   then about 30 MB.
-- A tray. On GNOME (Ubuntu, Fedora), install the
-  [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)
-  for a tray icon. Without one, the menu is on the panel (☰).
+- Nothing else. Without a tray (as on GNOME), the menu is on the panel (⋯).
 
 Tested on Windows 11 and on Linux with KDE Plasma.
 
@@ -75,23 +101,15 @@ your PC, which is why they take a while. The app goes online only to:
 | Settings, log, search index, llama.cpp | `%LOCALAPPDATA%\LocalRecorder` | `~/.local/share/localrecorder` |
 | Speech, search and summary models | `%USERPROFILE%\.cache\huggingface` | `~/.cache/huggingface` |
 
-Something wrong? Open an issue on GitHub and attach `localrecorder.log` from the second row
-(**Settings > Open log file**). Read it first: it names your files and devices.
+Something wrong? Click **Settings > Copy for a bug report** and paste it in a new issue on
+GitHub. It is the app's log without names, paths or words from your calls; a glance before you
+send it does no harm.
 
 ## Uninstall
 
-Exit the app from its menu. Then delete:
-
-1. this folder,
-2. the settings folder from the table above,
-3. the models in the Hugging Face folder (`models--mobiuslabsgmbh--faster-whisper-large-v3-turbo`,
-   `models--Systran--faster-whisper-large-v3`, `models--istupakov--parakeet-tdt-0.6b-v2-onnx`,
-   `models--Xenova--paraphrase-multilingual-MiniLM-L12-v2` and
-   `models--unsloth--Qwen3-4B-Instruct-2507-GGUF`), if nothing else uses them,
-4. on Linux: `~/.config/autostart/localrecorder.desktop` and
-   `~/.local/share/applications/localrecorder-*.desktop`.
-
-Your recordings stay where they are until you delete them.
+**Uninstall...** in the app's menu moves the app, its settings and, if you leave it ticked, its
+models to the Recycle Bin (the Trash on Linux), so you can still get them back. Your recordings
+stay where they are.
 
 ## Coming as plugins
 
@@ -102,6 +120,12 @@ Your recordings stay where they are until you delete them.
 
 [GPL-3.0](LICENSE). You may use, change and share it; a changed version you share must stay
 open under the same license.
+
+## Help translate
+
+The notice **Copy notice** copies comes built in for the languages in
+[notices.txt](src/localrecorder/notices.txt), one line each: `code|text`. To add your language
+or fix one, change that line and open a pull request. No code needed.
 
 ## For developers
 

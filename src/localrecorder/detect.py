@@ -13,7 +13,6 @@ Also here: Start with the computer, and Discard (to the Trash)."""
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -103,6 +102,7 @@ def available() -> bool:
     """Whether calls can be seen here: offer the setting only where it works."""
     if sys.platform == "win32":
         return True
+    import shutil   # here: it loads bz2 and lzma, a slow start on Windows
     return shutil.which("pactl") is not None
 
 
