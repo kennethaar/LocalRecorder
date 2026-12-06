@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.2 - 2026-12-06
+
+- Playback: a transcript opened while its recording was being shrunk to M4A plays again. It
+  still asked for the WAV, which was gone, so Play was silent.
+
 ## 0.18.1 - 2026-12-06
 
 - Windows: each helper starts as one process, not two (the env's redirector, then Python):

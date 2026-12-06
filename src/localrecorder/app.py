@@ -1201,7 +1201,10 @@ class App(QObject):
         if self.notice_wav == wav:
             self.notice_wav = new
             self.update_notice()
-        self.players.pop(wav, None)
+        win = self.players.pop(wav, None)
+        if win is not None:   # opened while the shrink ran: it plays the M4A from now on
+            self.players[new] = win
+            win.wav = win.player.path = new
         QTimer.singleShot(1000, self.shrink_next)
 
     def transcribe_next(self):

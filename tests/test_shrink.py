@@ -105,3 +105,25 @@ def test_a_recordings_length_is_read_from_its_header_without_decoding(tmp_path, 
     src.close()
     monkeypatch.setattr(audio, "open_source", lambda p: pytest.fail("decoded"))
     assert audio.length(m4a) == want
+
+
+def test_a_player_open_while_its_wav_is_shrunk_plays_the_m4a(tmp_path):
+    """The player was opened while the shrink ran: once the WAV is gone, Play plays the M4A."""
+    import json
+    from types import SimpleNamespace
+    from localrecorder import engine
+    from localrecorder.app import App
+    wav = make_call(tmp_path / "2026-12-06 011304 - Recording - 835D0B6A.wav")
+    player = engine.RemotePlayer(wav, 1, lambda m: None)
+    win = SimpleNamespace(wav=str(wav), player=player, set_title=lambda t: None)
+    m4a = audio.shrink(wav)
+    fake = SimpleNamespace(shrinking=object(), shrink_wav=str(wav), shrink_size=0, players={str(wav): win},
+                           s=SimpleNamespace(latest=""), notice_wav="", shrink_next=lambda: None)
+    App.shrink_finished(fake, 0, "", [json.dumps({"state": "Done", "path": str(m4a)})])
+    sent = []
+    player.send = sent.append
+    player.play(1.0)
+    assert sent[-1]["path"] == str(m4a) and win.wav == str(m4a)
+    src = audio.open_source(sent[-1]["path"])
+    assert np.abs(src.read(RATE, 4800)[:, 0]).max() > 0.2
+    src.close()
