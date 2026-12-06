@@ -13,6 +13,8 @@ was made and what it replaced. Do not reopen a decision there without a new reas
 - `capture.py`: the capture helper (child process). Mic + speaker loopback via SoundCard →
   one stereo `.partial.wav`. JSON lines on stdout, `stop` (or EOF) on stdin.
 - `transcribe.py`: the transcriber (child process). faster-whisper, resumable parts.
+- `live.py`: writes down the recording while it runs (child process), one core per side; the
+  transcriber goes on from its live parts after Stop.
 - `transcript.py`: rows → `.txt`/`.srt`, echo removal, exact search. Pure.
 - `audio.py`: reads WAV or M4A, evens out the sides for playback, shrinks a transcribed WAV to
   M4A (`python -m localrecorder.audio shrink`, a child process).

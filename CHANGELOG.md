@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.3 - 2026-12-06
+
+- Transcripts: speech is written down while the call goes on, on one core for Others and one for
+  Me, so the transcript is ready soon after Stop. Nothing new on screen.
+- Transcripts: a side already written down during the call loads no speech model after Stop.
+- Calls: nothing is downloaded while recording; the first transcript ever is still made after Stop.
+
 ## 0.18.2 - 2026-12-06
 
 - Playback: a transcript opened while its recording was being shrunk to M4A plays again. It
