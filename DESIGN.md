@@ -298,7 +298,8 @@ Measured on a Windows 11 PC with real-time scanning, where every DLL load is slo
 - **Nothing heavy is imported to show the panel or open a transcript**: numpy (2.5 s cold),
   PyAV (5 s), urllib/OpenSSL, shutil (bz2, lzma) are imported where used. An M4A's length is
   read from its mp4 header (`audio.length`), so opening needs no PyAV. Once the panel shows,
-  `App.warm` loads them in a thread (DLL loads release the GIL). The player measures the sides'
+  `App.warm` loaded them in a thread (DLL loads release the GIL). That was wrong on Windows, see
+  section 25: the engine loads them now, in its own process. The player measures the sides'
   levels a second after opening, not while the window is built.
 - **⋯, ▶ and ⏸ are drawn icons**: Segoe UI lacks them, and Qt took 0.15 to 0.18 s each to
   find another font.
@@ -463,6 +464,45 @@ Measured on beta with 200 and 1,000 one-hour transcripts:
 - **Waiting says what for** (option A of three, picked for Krug: plain words, no seconds
   counter, no progress bar faking a known length). The panel says Loading the recorder...
   instead of Starting...; a search not done in 0.3 s says Searching...
+
+### 25. The window process only draws: an engine for the heavy libraries, helpers started off the window thread (0.18.0)
+
+Measured on a Windows 11 Enterprise PC with Defender for Endpoint (0.17.7 log): the panel did not
+answer for 11.5 s after the start, the recording window took 7.3 s, and a click on Summary ready
+opened the transcript 10.3 s later, behind the other windows (Windows only lets a window come to
+the front shortly after a click). Two causes, both in the window process:
+- **A DLL being loaded holds Windows' loader lock**, and every new thread (and some window work)
+  in that process waits for it. The GIL is let go, which is why section 18 thought a thread was
+  enough. `import av` alone took 6 s here, every time; meanwhile starting a thread on the window
+  thread waited up to 2.3 s, and in the app 11.5 s.
+- **Starting a process blocks the thread that starts it**: 0.5 s on a quiet PC, 10 s on a busy
+  one. QProcess.start() did it on the window thread.
+
+What AutoHotkey got right without trying: one small process that loads nothing big. So:
+- **The engine** (engine.py), one helper started with the app, does all that needs numpy, PyAV,
+  SoundCard, onnxruntime or OpenSSL: playing a recording, search by meaning, listing the devices
+  and the test bars in Settings, the update check. JSON lines, as the other helpers. The window
+  side (RemotePlayer) answers a click at once and the engine's reports set it right; a report
+  older than the last command is ignored. If the engine ends, the next request starts it again.
+- **child.Child** replaces QProcess: start() hands the job to one launcher thread, made at the
+  start before anything loads, and returns. Writes before the process runs are sent once it does.
+- A test starts the app in a fresh process, opens a transcript and plays it, searches and opens
+  Settings, and fails if any heavy library was loaded (tests/test_window_process.py).
+- Measured after, on the same PC, with the recorder, engine and M4A helper all loading at once:
+  no window-thread stall over 0.25 s; the app up 1 s after Python started; a transcript open in
+  0.08 s.
+
+Kept: one process per helper (section 4); the recorder loaded ahead (0.17.7); the transcriber and
+the notes helper started per job, as they run for minutes.
+
+0.18.1, same PC: each helper was two processes, the env's pythonw.exe (a redirector) and the base
+Python it starts; the recorder was ready 14 s after the start. Helpers now start the base Python
+with __PYVENV_LAUNCHER__, as the launcher does for the app (Python takes that variable out of its
+own environment, so it is not inherited). Windows are kept whole on the screen by the DWM frame,
+which Qt does not know before a window shows, and a window the user asked for is brought in
+front by joining the input of the app in front for a moment (Windows' foreground lock ignores
+activateWindow() otherwise). That last one could not be reproduced in a test: input a test makes
+counts as the test's own.
 
 ## Similar projects (researched 2026-12-02)
 

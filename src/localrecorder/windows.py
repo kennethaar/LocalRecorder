@@ -47,6 +47,78 @@ def _bar():
     return b
 
 
+def keep_whole(win):
+    """Moves a shown window so all of it, title bar and buttons included, is on its screen's
+    work area. Windows: measured as drawn (the DWM frame, in the screen's own pixels), which Qt
+    knows only after the window shows: placed by Qt's guess, the recording window reached past
+    the screen's edge, and a transcript window could open where Minimize was out of reach.
+    Called just after it shows, and again once Windows has drawn its frame."""
+    def now():
+        if not win.isVisible() or win.isMinimized() or win.isMaximized():
+            return
+        if sys.platform == "win32":
+            import ctypes
+            import ctypes.wintypes as w
+            u, h = ctypes.windll.user32, int(win.winId())
+            r = w.RECT()
+            if ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 9, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+                u.GetWindowRect(h, ctypes.byref(r))
+
+            class MonitorInfo(ctypes.Structure):
+                _fields_ = [("cb", w.DWORD), ("rc", w.RECT), ("work", w.RECT), ("flags", w.DWORD)]
+            mi = MonitorInfo()
+            mi.cb = ctypes.sizeof(mi)
+            if not u.GetMonitorInfoW(u.MonitorFromWindow(h, 2), ctypes.byref(mi)):
+                return
+            a = mi.work
+            dx = max(a.left - r.left, min(0, a.right - r.right))
+            dy = max(a.top - r.top, min(0, a.bottom - r.bottom))   # the title bar wins if it is too tall
+            if dx or dy:
+                at = w.RECT()
+                u.GetWindowRect(h, ctypes.byref(at))
+                u.SetWindowPos(h, 0, at.left + dx, at.top + dy, 0, 0, 0x0001 | 0x0004 | 0x0010)   # no size, z-order, focus
+            return
+        f = win.frameGeometry()
+        screen = QGuiApplication.screenAt(f.center()) or QGuiApplication.primaryScreen()
+        a = screen.availableGeometry()
+        dx = max(a.left() - f.left(), min(0, a.right() - f.right()))
+        dy = max(a.top() - f.top(), min(0, a.bottom() - f.bottom()))
+        if dx or dy:
+            win.move(win.x() + dx, win.y() + dy)
+    now()
+    QTimer.singleShot(0, now)
+    QTimer.singleShot(200, now)
+
+
+def to_front(win):
+    """In front of the other windows, with the focus: for a window the user just asked for (a
+    notification clicked, a recording opened). Windows lets only the app in front do this, and a
+    click on a notification does not make the app the one in front, so the transcript opened
+    behind (0.18.0); joining the input of the app in front for a moment is allowed."""
+    if win.isMinimized():
+        win.showNormal()
+    win.raise_()
+    win.activateWindow()
+    if sys.platform != "win32":
+        return
+    import ctypes
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    h = int(win.winId())
+    fg = u.GetForegroundWindow()
+    if fg == h:
+        return
+    theirs, mine = u.GetWindowThreadProcessId(fg, None), k.GetCurrentThreadId()
+    joined = bool(theirs) and theirs != mine and u.AttachThreadInput(mine, theirs, True)
+    try:
+        u.SetWindowPos(h, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)   # topmost: over all, for now
+        u.SetWindowPos(h, -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)   # then an ordinary window again
+        u.BringWindowToTop(h)
+        u.SetForegroundWindow(h)
+    finally:
+        if joined:
+            u.AttachThreadInput(mine, theirs, False)
+
+
 class Floating(QWidget):
     """A small window that stays on top and never takes focus."""
     moved = Signal(int, int)
@@ -95,6 +167,7 @@ class Floating(QWidget):
             ex = user32.GetWindowLongW(h, -20)
             if not ex & 0x40000:
                 user32.SetWindowLongW(h, -20, ex | 0x40000)
+        keep_whole(self)
 
     def changeEvent(self, e):
         super().changeEvent(e)
@@ -148,6 +221,7 @@ class Floating(QWidget):
         x, y = self._inside(self.x(), self.y(), size)
         m = self._margins()
         self.setGeometry(QRect(x + m.left(), y + m.top(), size.width(), size.height()))   # the inside, not the frame
+        keep_whole(self)
 
     def keep_on_screen(self):
         """Moves the window, title bar included, inside the screen it is on. The recording
@@ -577,9 +651,12 @@ class SettingsDialog(QDialog):
     write_note = Signal(str)   # a language: the local AI writes the note in it
     uninstall = Signal()
 
-    def __init__(self, s, recording=False, keys_work=True, system_lang="en"):
-        """keys_work: False when the shortcut could not be set up (Windows: another app holds it)."""
+    def __init__(self, s, recording=False, keys_work=True, system_lang="en", speakers=(), mics=(), meter=None):
+        """keys_work: False when the shortcut could not be set up (Windows: another app holds it).
+        speakers, mics: (id, name) of each device, as the engine lists them; meter(kind, id): a
+        test bar's source, measured in the engine. This process never opens a sound device."""
         super().__init__()
+        self.make_meter = meter
         self.setWindowTitle(APP_NAME)
         self.s = s
         lay = QVBoxLayout(self)
@@ -629,11 +706,11 @@ class SettingsDialog(QDialog):
         others.setSpacing(lay.spacing())
         others.addWidget(_label("Others %s your speakers" % DOT))
         self.speakers, self.spk_bar, self.spk_hint = self._device_row(
-            others, [devices.Device("", "All speakers and headsets")] + devices.speakers(), s.speakers, s.speakers_name, "Play a sound to test it")
+            others, self._speaker_items(speakers), s.speakers, s.speakers_name, "Play a sound to test it")
         lay.addWidget(self.others)
         lay.addWidget(_label("Me %s your microphone" % DOT))
         self.mics, self.mic_bar, self.mic_hint = self._device_row(
-            lay, [devices.Device("", "System default")] + devices.microphones(), s.microphone, s.microphone_name, "Talk to test it")
+            lay, self._mic_items(mics), s.microphone, s.microphone_name, "Talk to test it")
 
 
         # What the app does by itself. Only choices that work on this system are shown.
@@ -786,12 +863,41 @@ class SettingsDialog(QDialog):
         self.others.setVisible(self.record.currentIndex() == 0)
         self.adjustSize()
 
+    @staticmethod
+    def _speaker_items(speakers):
+        return [devices.Device("", "All speakers and headsets")] + [devices.Device(i, n) for i, n in speakers]
+
+    @staticmethod
+    def _mic_items(mics):
+        return [devices.Device("", "System default")] + [devices.Device(i, n) for i, n in mics]
+
+    def devices_changed(self, speakers, mics):
+        """The engine's fresh list: the same choice stays chosen."""
+        for combo, items, kind in ((self.speakers, self._speaker_items(speakers), "speaker"),
+                                   (self.mics, self._mic_items(mics), "mic")):
+            chosen, name = combo.currentData(), combo.currentText().removesuffix(" (not connected)")
+            if [combo.itemData(i) for i in range(combo.count())] == [d.id for d in items] + \
+                    ([chosen] if chosen and chosen not in [d.id for d in items] else []):
+                continue
+            combo.blockSignals(True)
+            combo.clear()
+            if chosen and chosen not in [d.id for d in items]:
+                items.append(devices.Device(chosen, name + " (not connected)"))
+            for d in items:
+                combo.addItem(d.name, d.id)
+            combo.setCurrentIndex(max(0, combo.findData(chosen)))
+            combo.blockSignals(False)
+            if kind in self.meters:
+                self._meter(kind)
+
     def _meter(self, kind):
         old = self.meters.pop(kind, None)
         if old:
             old.close()
+        if self.make_meter is None:
+            return
         combo = self.mics if kind == "mic" else self.speakers
-        self.meters[kind] = devices.Meter(kind, combo.currentData() or "")
+        self.meters[kind] = self.make_meter(kind, combo.currentData() or "")
 
     def _levels(self):
         for kind, bar in (("mic", self.mic_bar), ("speaker", self.spk_bar)):
@@ -802,6 +908,10 @@ class SettingsDialog(QDialog):
         d = QFileDialog.getExistingDirectory(self, "Save recordings in", self.folder.text())
         if d:
             self.folder.setText(d)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        keep_whole(self)   # tall: on a small screen Save could be out of reach
 
     def done(self, r):
         for m in self.meters.values():
@@ -2201,6 +2311,10 @@ class TranscriptWindow(QWidget):
         else:
             super().keyPressEvent(e)
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        keep_whole(self)
+
     def closeEvent(self, e):
         self.player.pause()
         self.timer.stop()
@@ -2217,12 +2331,15 @@ class RecordingsWindow(QWidget):
     found_similar = Signal(str, object)   # query, [MeetingHits]: from the meaning thread
     MAX_LINES = 300
 
-    def __init__(self, folder):
+    def __init__(self, folder, similar=None):
+        """similar(folder, query, exact, done): lines that may be about the query, looked for by
+        the engine; done(hits) on the window thread. None: exact matches only."""
         from PySide6.QtWidgets import QScrollArea
         from . import states, transcript
         super().__init__()
         self._states, self._tx = states, transcript
         self.folder = folder
+        self.look_similar = similar
         self.setWindowTitle(APP_NAME)
         self.resize(560, 600)
         lay = QVBoxLayout(self)
@@ -2341,20 +2458,9 @@ class RecordingsWindow(QWidget):
         self.summary.show()
         self.hint.show()
         self.show_hits()
-        self.slow.start()
-        from . import meaning
-        folder = self.folder
-
-        def look():
-            try:
-                meaning.index_folder(folder)
-                found = meaning.similar(meaning.shared_model(), folder, q, exact)
-            except Exception as e:   # offline the first time, or no model: exact only
-                from . import log
-                log.write("Search by meaning not available: %r" % e, "app")
-                found = []
-            self.found_similar.emit(q, found)
-        meaning.submit(look)
+        if self.look_similar is not None:
+            self.slow.start()
+            self.look_similar(self.folder, q, exact, lambda found: self.found_similar.emit(q, found))
 
     def _similar_arrived(self, q, found):
         if q != self.box.text() or not q.strip() or self.looker.busy:
@@ -2406,6 +2512,10 @@ class RecordingsWindow(QWidget):
         elif looking:
             rows.append(lambda col: (col.addSpacing(16), col.addWidget(_label(self._states.SIMILAR_LOOKING, quiet=True))))
         self._fill(rows)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        keep_whole(self)
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape:

@@ -133,7 +133,8 @@ def test_app_gone_keeps_the_audio_as_incomplete(tmp_path, monkeypatch, capsys, f
 
 
 def _ready_helper(monkeypatch, capsys, lines):
-    """The helper started ahead (--ready): it opens the devices and waits for "go <path>"."""
+    """The helper started with the app (--ready): loaded, it waits; "open {...}" opens the
+    devices when the panel asks, "go <path>" records."""
     r, w = os.pipe()
     monkeypatch.setattr("sys.stdin", os.fdopen(r, "r"))
     wf = os.fdopen(w, "w")
@@ -159,7 +160,8 @@ def test_a_helper_started_ahead_records_once_told_where(tmp_path, monkeypatch, c
 
 def test_a_helper_started_ahead_and_not_needed_writes_nothing(tmp_path, monkeypatch, capsys, fake_devices):
     code, msgs = _ready_helper(monkeypatch, capsys, [("quit", 0.2)])
-    assert code == 0 and msgs == [] and list(tmp_path.iterdir()) == []
+    written = [p for p in tmp_path.iterdir() if p.name != "home"]   # home: the app's log, not a recording
+    assert code == 0 and msgs == [] and written == []
 
 
 def test_a_helper_started_ahead_records_from_the_instant_of_go(tmp_path, monkeypatch, capsys, fake_devices):
@@ -168,10 +170,30 @@ def test_a_helper_started_ahead_records_from_the_instant_of_go(tmp_path, monkeyp
     for d in fake_devices:
         d.opens_in = 1.0
     out = tmp_path / "2026-12-02 090507 - A - ABCDEF12.partial.wav"
-    code, msgs = _ready_helper(monkeypatch, capsys, [("go " + str(out), 2.0), ("stop", 1.0)])
+    code, msgs = _ready_helper(monkeypatch, capsys, [(OPEN, 0.1), ("go " + str(out), 2.0), ("stop", 1.0)])
     assert code == 0 and msgs[-1]["state"] == "Saved"
     left, _ = channels(msgs[-1]["path"])
     assert 0.8 < len(left) / 48000 < 1.3, len(left) / 48000
+
+
+OPEN = "open " + json.dumps({"mic": "", "speakers": "", "only_me": False, "app": ""})
+
+
+def test_a_helper_loaded_at_start_opens_nothing_until_asked(tmp_path, monkeypatch, capsys, fake_devices):
+    """Loaded with the app (2026-12-05), it opens no device until the panel asks."""
+    opened = []
+    monkeypatch.setattr(devices, "microphone", lambda device_id="", not_id="": opened.append(1))
+    code, msgs = _ready_helper(monkeypatch, capsys, [("quit", 0.3)])
+    assert code == 0 and msgs == [] and opened == []
+
+
+def test_the_open_line_says_who_is_recorded(tmp_path, monkeypatch, capsys, fake_devices):
+    """The settings and the call app go with "open", not with the start: they change after it."""
+    out = tmp_path / "2026-12-02 090507 - A - ABCDEF12.partial.wav"
+    only_me = "open " + json.dumps({"mic": "", "speakers": "", "only_me": True, "app": ""})
+    code, msgs = _ready_helper(monkeypatch, capsys, [(only_me, 0.1), ("go " + str(out), 0.5), ("stop", 1.0)])
+    left, right = channels(msgs[-1]["path"])
+    assert np.abs(left).max() == 0 and np.abs(right).max() > 0.2
 
 
 def test_only_me_writes_silence_on_the_left(tmp_path, monkeypatch, capsys, fake_devices):

@@ -119,3 +119,89 @@ def test_a_notification_names_the_app_once():
     """Windows shows Local Recorder above it; a title saying it again was cut (Krug)."""
     from localrecorder import app
     assert app.NOTE_TITLE == ""
+
+
+def test_a_helper_is_one_process_started_by_the_app():
+    """The env's pythonw.exe is a redirector that starts Python as a second process, which cost up
+    to 10 s on a scanned PC (0.18.0: the recorder ready 14 s after the start): helpers start the
+    env's Python directly, still in the env."""
+    import os
+    import time
+    from localrecorder import child
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    c = child.Child()
+    got, ended = [], []
+    c.line.connect(got.append)
+    c.finished.connect(lambda code, err: ended.append(err))
+    c.start([child.interpreter(), "-c", "import os, sys; print(os.getppid()); print(sys.prefix)"])
+    end = time.monotonic() + 20
+    while not ended and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    assert got == [str(os.getpid()), sys.prefix], ended
+
+
+def _shown_on_the_desktop(code):
+    """Runs code with the real Windows desktop (not offscreen); it prints a JSON result."""
+    import json
+    import os
+    env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60)
+    assert out.returncode == 0, out.stderr[-3000:]
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+_FRAMES = """
+import ctypes, ctypes.wintypes as w, json, time
+from PySide6.QtWidgets import QApplication
+q = QApplication([])
+def frame(win):
+    h, r = int(win.winId()), w.RECT()
+    ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 9, ctypes.byref(r), ctypes.sizeof(r))   # what is seen
+    class MI(ctypes.Structure):
+        _fields_ = [("cb", w.DWORD), ("rc", w.RECT), ("work", w.RECT), ("f", w.DWORD)]
+    mi = MI(); mi.cb = ctypes.sizeof(MI)
+    ctypes.windll.user32.GetMonitorInfoW(ctypes.windll.user32.MonitorFromWindow(h, 2), ctypes.byref(mi))
+    a = mi.work
+    return [r.left - a.left, r.top - a.top, a.right - r.right, a.bottom - r.bottom]   # each >= 0: all of it shows
+def settle(s=0.6):
+    end = time.monotonic() + s
+    while time.monotonic() < end:
+        q.processEvents(); time.sleep(0.01)
+"""
+
+
+def test_the_recording_window_shows_whole_title_bar_included():
+    out = _shown_on_the_desktop(_FRAMES + """
+from localrecorder.windows import Notice
+from localrecorder import states
+n = Notice()
+v = states.notice_view("Saved", "busy")
+n.show_view(v.heading, "Weekly meeting with a long name", "Sat 6 Dec, 10:15", True, v.primary, "Writing it down: 40%", 40)
+n.show_near_tray()
+settle()
+print(json.dumps(frame(n)))
+""")
+    assert min(out) >= 0, out
+
+
+def test_a_transcript_window_shows_whole_wherever_windows_put_it():
+    out = _shown_on_the_desktop(_FRAMES + """
+from PySide6.QtGui import QGuiApplication
+from localrecorder import transcript
+from localrecorder.windows import TranscriptWindow
+class P:
+    duration, position, playing, error, path = 10.0, 0.0, False, "", "x.wav"
+    def pause(self): pass
+    def play(self, s=None): pass
+    def seek(self, s): pass
+none = lambda: None
+win = TranscriptWindow("Weekly", transcript.parse_rows(["0.5\t2.0\tMe\tHello"]), P(), lambda: True, none, none, none, none)
+a = QGuiApplication.primaryScreen().availableGeometry()
+win.move(a.right() - 300, a.bottom() - 200)   # where a cascade or a last position could put it
+win.show()
+settle()
+print(json.dumps(frame(win)))
+""")
+    assert min(out) >= 0, out

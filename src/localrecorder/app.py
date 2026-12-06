@@ -1,5 +1,9 @@
 """The app: tray icon, panel and recording window, driving the capture helper and the transcriber
-as child processes that talk JSON lines over their stdout."""
+as child processes that talk JSON lines over their stdout.
+
+This process only draws and reacts (DESIGN.md section 25): it never loads numpy, PyAV,
+SoundCard, onnxruntime or OpenSSL (the engine does, engine.py), and it never waits for a
+helper to start (child.py)."""
 import json
 import os
 import subprocess
@@ -7,21 +11,19 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QLocale, QObject, QProcess, QTimer, QUrl, Signal
+from PySide6.QtCore import QLocale, QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QSystemTrayIcon
 
-# numpy, PyAV and the notes helper's libraries take seconds to load on Windows: imported where
-# used (warm() loads them in the background once the panel shows), so the panel shows at once.
-from . import APP_NAME, VERSION, announce, detect, instance, log, marks, naming, shortcut, states, transcript, update, wav
+from . import APP_NAME, VERSION, announce, child, detect, engine, instance, log, marks, naming, shortcut, states, transcript, update, wav
 from .paths import app_dir, log_path
 from .background import Latest
 from .settings import Settings
 from .txqueue import Queue
 from .watchdog import Watchdog
 from .transcribe import thread_count
-from .windows import Hidden, Notice, Panel, RecordingsWindow, SettingsDialog, TranscriptWindow, Welcome
+from .windows import Hidden, Notice, Panel, RecordingsWindow, SettingsDialog, TranscriptWindow, Welcome, to_front
 
 
 # Windows names the app above each notification (appid.py): a title saying it again is cut.
@@ -32,10 +34,6 @@ def say(text):
     log.write(text, "app")
 
 
-def child_python():
-    return [sys.executable, "-m"]
-
-
 def system_language():
     """The computer's language as Whisper names it ("sv"), for the note before any call is heard."""
     lang = QLocale.system().name().split("_")[0]
@@ -43,12 +41,13 @@ def system_language():
 
 
 class App(QObject):
-    update_found = Signal(str)   # from the update thread
     key_pressed = Signal(str)    # Windows: Ctrl+Alt+R or Ctrl+Alt+M, from winkeys' thread
 
     def __init__(self, qapp):
         super().__init__()
         self.qapp = qapp
+        child.start_launcher()        # before anything loads: see child.py
+        self.engine = engine.client()   # loads the heavy libraries in its own process, at once
         first = not Settings.exists()
         self.s = Settings.load()
         self.state = "Ready"
@@ -72,8 +71,9 @@ class App(QObject):
         self.for_call_kept = False
         self.closing = False
         self.cap = None
-        self.spare, self.spare_args = None, []   # the capture helper started ahead, while asking
+        self.spare, self.spare_opened = None, None   # the capture helper, loaded ahead; what it opened
         self.cap_final = False
+        self.started_at = 0.0   # when start() said go: the log times Starting...
         self.levels = (0, 0)
         # Transcribing
         self.tx = None
@@ -138,7 +138,7 @@ class App(QObject):
         self.tray.messageClicked.connect(self.message_clicked)
         self.update_news = ""
         self.click_wav = ""   # the recording a click on the last message opens
-        self.update_found.connect(self.tell_update)
+        self.engine.update_found.connect(self.tell_update)
         if self.has_tray:
             self.tray.show()
 
@@ -167,7 +167,6 @@ class App(QObject):
         if self.queue.waiting:
             say("Going on with %d recording(s) to transcribe" % len(self.queue.waiting))
             QTimer.singleShot(5000, self.transcribe_next)
-        QTimer.singleShot(1500, self.warm)
         QTimer.singleShot(15000, self.shrink_next)   # WAVs left from before, one at a time
         QTimer.singleShot(20000, self.index_meaning)
         # A new version: asked of GitHub at most once a week (update.py), first a minute in.
@@ -180,24 +179,7 @@ class App(QObject):
             QTimer.singleShot(3000, lambda: say("Shortcut %s: %s" % (shortcut.MARK_KEYS, shortcut.register_mark()[1])))
         self.show_state()
         self.show_panel()
-
-    def warm(self):
-        """Loads what opening and playing a transcript need, in the background, once the panel
-        shows: numpy and PyAV take seconds the first time on Windows. Loading a library lets
-        the panel go on meanwhile."""
-        import threading
-
-        def run():
-            t = time.monotonic()
-            try:
-                import numpy  # noqa: F401
-                import av  # noqa: F401
-                from . import meaning, notes, player  # noqa: F401
-            except Exception as e:
-                say("Could not load ahead: %r" % e)
-                return
-            say("Loaded ahead in %.1f s" % (time.monotonic() - t))
-        threading.Thread(target=run, daemon=True).start()
+        self.keep_ready()   # started on the launcher: the panel does not wait for it
 
     # ------------------------------------------------------------ first start, settings
     def keys(self):
@@ -225,9 +207,20 @@ class App(QObject):
             say("Shortcut %s: %s" % (self.s.shortcut, text))
             say("Shortcut %s: %s" % (shortcut.MARK_KEYS, shortcut.register_mark()[1]))
 
-    def settings(self):
+    def make_settings(self):
+        """The devices are the engine's last list, made again as Settings opens: a headset plugged
+        in since shows a moment later."""
         d = SettingsDialog(self.s, recording=self.state in ("Recording", "Starting"), keys_work=bool(self.keys()),
-                           system_lang=system_language())
+                           system_lang=system_language(), speakers=self.engine.speakers, mics=self.engine.mics,
+                           meter=self.engine.meter)
+        fresh = lambda: d.devices_changed(self.engine.speakers, self.engine.mics)
+        self.engine.devices_changed.connect(fresh)
+        d.finished.connect(lambda _r: self.engine.devices_changed.disconnect(fresh))
+        self.engine.refresh_devices()
+        return d
+
+    def settings(self):
+        d = self.make_settings()
         d.write_note.connect(self.write_note)
         self.settings_dialog = d
         d.open_log.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_path()))))
@@ -293,43 +286,44 @@ class App(QObject):
             return
         say("Not recorded: the user said no")
         self.state, self.ask_step, self.ask_app = "Ready", 0, ""
-        self.drop_ready_capture()
+        self.drop_ready_capture()   # closes the devices it opened
+        self.keep_ready()
         self.show_state()
 
-    def capture_args(self):
-        args = []
-        if self.s.microphone:
-            args += ["--mic", self.s.microphone]
-        if self.s.speakers:
-            args += ["--speakers", self.s.speakers]
-        if self.s.only_me:
-            args.append("--only-me")
-        elif self.call.active:   # Others: only the call app, where it can be singled out
-            args += ["--app", self.call.active]
-        return args
+    def capture_opts(self):
+        """Who is recorded, from which devices: sent with "open", so a change in Settings or a
+        call starting after the helper loaded needs no new one."""
+        return {"mic": self.s.microphone, "speakers": self.s.speakers, "only_me": self.s.only_me,
+                # Others: only the call app, where it can be singled out
+                "app": "" if self.s.only_me else (self.call.active or "")}
 
-    def ready_capture(self):
-        """Starts the capture helper while the app asks first: loading it takes seconds on some
-        PCs, and Stop pressed before it runs saved nothing (0.16.0). It opens the devices too,
-        and throws away what they hear, so a recording starts the instant start() says go
-        (0.17.5). Nothing is written before that."""
-        if self.spare is not None and self.spare.state() != QProcess.ProcessState.NotRunning:
+    def keep_ready(self):
+        """The capture helper, loaded with the app and again after each recording: loading takes
+        seconds on some PCs (numpy's DLLs), and a click on They agreed waited for it (0.17.6).
+        Loaded, it opens nothing until the panel asks."""
+        if self.closing or (self.spare is not None and self.spare.running):
             return
         self.drop_ready_capture()
-        self.spare_args = self.capture_args()
-        self.spare = QProcess(self)
-        self.spare.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
-        self.spare.start(child_python()[0], child_python()[1:] + ["localrecorder.capture", "--ready"] + self.spare_args)
+        self.spare = child.Child()
+        self.spare.start(child.python("localrecorder.capture", "--ready"))
+
+    def ready_capture(self):
+        """While the app asks first, the helper opens the devices and throws away what they
+        hear, so the recording starts the instant start() says go (0.17.5). Nothing is written
+        before that. A change of who is recorded since it opened them: a new helper."""
+        opts = self.capture_opts()
+        if self.spare_opened is not None and self.spare_opened != opts:
+            self.drop_ready_capture()
+        self.keep_ready()
+        if self.spare_opened is None:
+            self.spare.write("open %s\n" % json.dumps(opts))
+            self.spare_opened = opts
 
     def drop_ready_capture(self):
-        spare, self.spare = self.spare, None
-        if spare is not None:
-            if spare.state() != QProcess.ProcessState.NotRunning:
-                spare.write(b"quit\n")
-                spare.closeWriteChannel()   # it ends by itself; nothing was opened
-            spare.finished.connect(spare.deleteLater)
-            if spare.state() == QProcess.ProcessState.NotRunning:
-                spare.deleteLater()
+        spare, self.spare, self.spare_opened = self.spare, None, None
+        if spare is not None and spare.running:
+            spare.write("quit\n")
+            spare.close_input()   # it ends by itself, closing what it opened
 
     def start(self, title=""):
         if self.cap is not None:
@@ -355,22 +349,14 @@ class App(QObject):
         self.marks = []
         say("Start recording: %s%s%s%s" % (self.rec_path, ", microphone " + self.s.microphone_name if self.s.microphone else "",
                                            ", speakers " + self.s.speakers_name if self.s.speakers else "", ", only me" if self.s.only_me else ""))
-        args = self.capture_args()
-        spare, self.spare = self.spare, None
-        if spare is not None and spare.state() != QProcess.ProcessState.NotRunning and self.spare_args == args:
-            self.cap = spare   # loaded while asking: told where, it records at once
-        else:
-            self.spare = spare
-            self.drop_ready_capture()
-            self.cap = QProcess(self)
-            self.cap.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
+        self.ready_capture()   # opened while asking; a next part without asking opens now
+        self.cap, self.spare, self.spare_opened = self.spare, None, None
         self.cap_final = False
-        self.cap.readyReadStandardOutput.connect(self.capture_output)
+        self.cap.line.connect(self.capture_line)
         self.cap.finished.connect(self.capture_finished)
-        if self.cap is spare:
-            self.cap.write(("go %s\n" % self.rec_path).encode("utf-8"))
-        else:
-            self.cap.start(child_python()[0], child_python()[1:] + ["localrecorder.capture", str(self.rec_path)] + args)
+        self.cap.write("go %s\n" % self.rec_path)
+        self.started_at = time.monotonic()
+        QTimer.singleShot(5000, self.keep_ready)   # the next one loads while this records
         self.state = "Starting"
         self.panel.set_recording(True, self.s.only_me)
         self.panel.set_note_tip(announce.current(system_language()))
@@ -381,7 +367,7 @@ class App(QObject):
         if self.state not in ("Recording", "Starting") or self.cap is None:
             return
         say("Stop recording")
-        self.cap.write(b"stop\n")
+        self.cap.write("stop\n")
         self.phase = ""
         self.state = "Saving"
         self.show_state()
@@ -405,42 +391,39 @@ class App(QObject):
         say("Keep going: the limit is now %d min" % self.stop_at)
         self.show_state()
 
-    def capture_output(self):
-        while self.cap is not None and self.cap.canReadLine():
-            line = bytes(self.cap.readLine()).decode("utf-8", "replace").strip()
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if "levels" in msg:
-                self.levels = tuple(msg["levels"])
-                self.panel.set_levels(*self.levels)
-                continue
-            st = msg.get("state")
-            if st == "Recording" and not self.s.only_me:
-                self.panel.set_others(states.others_line(msg.get("others", "")))
-            if st == "Recording" and self.state == "Starting":
-                self.state = "Recording"
-                self.part_start = time.monotonic()
-                if not self.session_start:
-                    self.session_start = time.monotonic()
-                self.show_state()
-            elif st in ("Saved", "Incomplete"):
-                self.cap_final = True
-                self.saved(Path(msg["path"]), st, msg.get("note", ""), msg.get("full", False))
-            elif st == "Error":
-                self.cap_final = True
-                say("Recording failed: %s" % msg.get("detail"))
-                self.attention("Recording failed", msg.get("detail", ""))
+    def capture_line(self, line):
+        if self.cap is None:
+            return
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return
+        if "levels" in msg:
+            self.levels = tuple(msg["levels"])
+            self.panel.set_levels(*self.levels)
+            return
+        st = msg.get("state")
+        if st == "Recording" and not self.s.only_me:
+            self.panel.set_others(states.others_line(msg.get("others", "")))
+        if st == "Recording" and self.state == "Starting":
+            say("Recording %.1f s after Start" % (time.monotonic() - self.started_at))
+            self.state = "Recording"
+            self.part_start = time.monotonic()
+            if not self.session_start:
+                self.session_start = time.monotonic()
+            self.show_state()
+        elif st in ("Saved", "Incomplete"):
+            self.cap_final = True
+            self.saved(Path(msg["path"]), st, msg.get("note", ""), msg.get("full", False))
+        elif st == "Error":
+            self.cap_final = True
+            say("Recording failed: %s" % msg.get("detail"))
+            self.attention("Recording failed", msg.get("detail", ""))
 
-    def capture_finished(self, code, _status):
-        self.capture_output()
+    def capture_finished(self, code, err):
         cap, self.cap = self.cap, None
-        if cap is not None:
-            err = bytes(cap.readAllStandardError()).decode("utf-8", "replace").strip()
-            if err:
-                say("Capture helper said: " + err[-2000:])
-            cap.deleteLater()
+        if cap is not None and err:
+            say("Capture helper said: " + err[-2000:])
         if not self.cap_final and self.state in ("Recording", "Starting", "Saving"):
             say("The capture helper closed while %s, without saying why (exit %s)" % (self.state, code))
             self.attention("Recording stopped", "Look in the recording folder for rescued audio.")
@@ -453,6 +436,8 @@ class App(QObject):
             self.next_phase = ""
         if self.closing and self.cap is None:
             self.exit_now()
+        elif self.cap is None:
+            self.keep_ready()   # one that died while this recorded
 
     def saved(self, path, kind, note, full):
         minutes = (time.monotonic() - self.session_start) / 60 if self.session_start else 0
@@ -537,8 +522,9 @@ class App(QObject):
             self.update_notice()
             return
         win = self.players.get(wav)
-        if win is not None:
-            win.player.let_go()   # Windows will not rename a file that is open
+        if win is not None:   # Windows will not rename a file that is open: once the engine let it go
+            win.player.let_go(lambda: self.rename_file(wav, title))
+            return
         self.rename_file(wav, title)
 
     def rename_file(self, wav, title):
@@ -584,12 +570,11 @@ class App(QObject):
         if self.has_tray:
             self.tray.showMessage(NOTE_TITLE, text, QSystemTrayIcon.MessageIcon.Warning if warning else QSystemTrayIcon.MessageIcon.Information)
         elif __import__("shutil").which("notify-send"):
-            subprocess.Popen(["notify-send", "--app-name", APP_NAME, "--urgency", "critical" if warning else "normal",
-                              APP_NAME, text], start_new_session=True)
+            child.detached(["notify-send", "--app-name", APP_NAME, "--urgency", "critical" if warning else "normal",
+                            APP_NAME, text])
 
     def check_update(self):
-        import threading
-        threading.Thread(target=lambda: self.update_found.emit(update.check(current=VERSION)), daemon=True).start()
+        self.engine.check_update(VERSION)   # OpenSSL loads there, not here
 
     def tell_update(self, version):
         if not version:
@@ -704,7 +689,7 @@ class App(QObject):
         stops by itself a minute later unless Keep going."""
         if not self.s.detect or self.call_check.busy or not detect.available():
             return   # the last check still running (a stuck sound system): this poll is skipped
-        mine = {os.getpid()} | ({self.cap.processId()} if self.cap is not None else set())
+        mine = {os.getpid()} | ({self.cap.pid} if self.cap is not None and self.cap.pid else set())
         # Asking the sound system (pactl, the registry) can take seconds: off the window thread.
         self.call_check.run(lambda: detect.current_call(mine), self.call_seen)
 
@@ -813,14 +798,13 @@ class App(QObject):
         """Every recording, and search across their transcripts: one window."""
         win = getattr(self, "recordings_window", None)
         if win is None:
-            win = self.recordings_window = RecordingsWindow(Path(self.s.folder))
+            win = self.recordings_window = RecordingsWindow(Path(self.s.folder), similar=self.engine.similar)
             win.chosen.connect(lambda wav, i, q: self.open_player(wav, q, i))
             win.opened.connect(self.open_notice)
         win.folder = Path(self.s.folder)
         win.search()   # new transcripts since it was last open
         win.show()
-        win.raise_()
-        win.activateWindow()
+        to_front(win)
         win.box.setFocus()
 
     def open_player(self, wav, query="", line=-1):
@@ -832,15 +816,13 @@ class App(QObject):
         open_text = lambda w=wav: QDesktopServices.openUrl(QUrl.fromLocalFile(str(txt(w))))
         win = self.players.get(wav)
         if win is not None and win.isVisible():
-            win.raise_()
-            win.activateWindow()
+            to_front(win)
             if line >= 0:
                 win.find_and_play(query, line)
             return
         try:
             segs = transcript.parse_srt(naming.transcript_path(Path(wav), "srt").read_text(encoding="utf-8"))
-            from .player import Player
-            player = Player(wav)
+            player = self.engine.player(wav)   # played by the engine
         except (OSError, ValueError) as e:
             say("Transcript player not available for %s (%s): opening the text file" % (wav, e))
             open_text()
@@ -860,8 +842,9 @@ class App(QObject):
         win.wav = wav
         self.players[wav] = win
         self.show_notes(wav)
-        win.closed.connect(lambda: QTimer.singleShot(1000, self.shrink_next))
+        win.closed.connect(lambda: (self.engine.drop(win.player), QTimer.singleShot(1000, self.shrink_next)))
         win.show()
+        to_front(win)   # opened from a notification: in front, not behind what was there
         if line >= 0:
             win.find_and_play(query, line)
         say("Transcript player opened: %s (%d lines)" % (wav, len(segs)))
@@ -900,39 +883,37 @@ class App(QObject):
         self.tx_download, self.tx_error, self.tx_started = "", "", time.monotonic()
         self.tx_rename = ""
         say("Transcribe %s" % wav)
-        self.tx = QProcess(self)
-        self.tx.readyReadStandardOutput.connect(self.transcribe_output)
-        self.tx.finished.connect(self.transcribe_finished)
-        self.tx.start(child_python()[0], child_python()[1:] + ["localrecorder.transcribe", wav, str(self.tx_tsv), "--hint", hint,
-                       "--threads", str(thread_count(recording=self.state != "Ready"))])
+        self.tx = proc = child.Child()
+        proc.line.connect(lambda line: self.transcribe_line(proc, line))
+        proc.finished.connect(lambda code, err: self.transcribe_finished(proc, code, err))
+        proc.start(child.python("localrecorder.transcribe", wav, str(self.tx_tsv), "--hint", hint,
+                                "--threads", str(thread_count(recording=self.state != "Ready"))))
         self.save_queue()
         self.show_state()
         self.update_notice()
 
-    def transcribe_output(self):
-        while self.tx is not None and self.tx.canReadLine():
-            try:
-                msg = json.loads(bytes(self.tx.readLine()).decode("utf-8", "replace"))
-            except ValueError:
-                continue
-            st = msg.get("state")
-            if st == "Working":
-                self.tx_step, self.tx_percent = msg.get("step", 1), int(msg.get("percent", 0))
-                self.tx_download = msg.get("download", "")
-            elif st == "Done":
-                self.tx_done = True
-                self.tx_language = msg.get("language", "")
-            elif st == "Error":
-                self.tx_error = msg.get("detail", "")
+    def transcribe_line(self, proc, line):
+        if proc is not self.tx:
+            return   # one cancelled: what it says no longer counts
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return
+        st = msg.get("state")
+        if st == "Working":
+            self.tx_step, self.tx_percent = msg.get("step", 1), int(msg.get("percent", 0))
+            self.tx_download = msg.get("download", "")
+        elif st == "Done":
+            self.tx_done = True
+            self.tx_language = msg.get("language", "")
+        elif st == "Error":
+            self.tx_error = msg.get("detail", "")
         self.show_state()
 
-    def transcribe_finished(self, code, _status):
-        self.transcribe_output()
-        proc, self.tx = self.tx, None
-        if proc is None:
+    def transcribe_finished(self, proc, code, err):
+        if proc is not self.tx:
             return
-        err = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
-        proc.deleteLater()
+        self.tx = None
         wav = self.tx_wav
         if self.tx_done:
             self.tx_done = False
@@ -964,11 +945,12 @@ class App(QObject):
         proc, self.tx = self.tx, None
         self.tx_state = ""
         if proc is not None:
-            proc.finished.disconnect()
-            proc.kill()
-            proc.waitForFinished(3000)
-            proc.deleteLater()
-            self.apply_tx_rename(self.tx_wav)
+            proc.kill()   # what it says from now on is ignored: it is no longer self.tx
+            title, wav, self.tx_rename = self.tx_rename, self.tx_wav, ""
+            if title and not proc.running:
+                self.rename_file(wav, title)
+            elif title:   # once it has let the file go
+                proc.finished.connect(lambda _c, _e: self.rename_file(wav, title))
         self.show_state()
 
     # ------------------------------------------------------------ notes
@@ -1002,40 +984,33 @@ class App(QObject):
         self.nt_error, self.nt_done = "", False
         self.nt_out.unlink(missing_ok=True)
         say("Summary %s" % wav)
-        self.nt = QProcess(self)
-        self.nt.readyReadStandardOutput.connect(self.notes_output)
-        self.nt.finished.connect(self.notes_finished)
+        self.nt = proc = child.Child()
+        proc.line.connect(lambda line: proc is self.nt and self.notes_line(line))
+        proc.finished.connect(lambda code, err: proc is self.nt and self.notes_finished(code, err))
         lang = announce.wanted()   # a call heard in a language with no note yet: written while the server is up
-        self.nt.start(child_python()[0], child_python()[1:] + ["localrecorder.notes",
-                      str(naming.transcript_path(Path(wav), "srt")), str(self.nt_out), "--from-app"]
-                      + (["--announce", lang] if lang else []))
+        proc.start(child.python("localrecorder.notes", str(naming.transcript_path(Path(wav), "srt")), str(self.nt_out),
+                                "--from-app", *(["--announce", lang] if lang else [])))
         self.show_notes(wav)
 
-    def notes_output(self):
-        while self.nt is not None and self.nt.canReadLine():
-            try:
-                msg = json.loads(bytes(self.nt.readLine()).decode("utf-8", "replace"))
-            except ValueError:
-                continue
-            st = msg.get("state")
-            if st == "Working":
-                self.nt_part, self.nt_parts = msg.get("part", 0), msg.get("parts", 0)
-                self.nt_download = msg.get("download", "")
-            elif st == "Done":
-                self.nt_done = True
-            elif st == "Error":
-                self.nt_error = msg.get("detail", "")
-            elif st == "Announce":
-                self.got_note(msg.get("language", ""), msg.get("text", ""))
+    def notes_line(self, line):
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return
+        st = msg.get("state")
+        if st == "Working":
+            self.nt_part, self.nt_parts = msg.get("part", 0), msg.get("parts", 0)
+            self.nt_download = msg.get("download", "")
+        elif st == "Done":
+            self.nt_done = True
+        elif st == "Error":
+            self.nt_error = msg.get("detail", "")
+        elif st == "Announce":
+            self.got_note(msg.get("language", ""), msg.get("text", ""))
         self.show_notes(self.nt_wav)
 
-    def notes_finished(self, code, _status):
-        self.notes_output()
-        proc, self.nt = self.nt, None
-        if proc is None:
-            return
-        err = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
-        proc.deleteLater()
+    def notes_finished(self, code, err):
+        self.nt = None
         wav = self.nt_wav
         win = self.players.get(wav)
         try:
@@ -1079,30 +1054,26 @@ class App(QObject):
         if d is not None:
             d.writing(lang, True)
         self.an_lang = lang
-        self.an = QProcess(self)
-        self.an.readyReadStandardOutput.connect(self.note_output)
-        self.an.finished.connect(self.note_finished)
-        self.an.start(child_python()[0], child_python()[1:] + ["localrecorder.notes", "--announce", lang, "--from-app"])
+        self.an = proc = child.Child()
+        proc.line.connect(lambda line: proc is self.an and self.note_line(line))
+        proc.finished.connect(lambda _code, _err: proc is self.an and self.note_finished())
+        proc.start(child.python("localrecorder.notes", "--announce", lang, "--from-app"))
         say("Announcement: writing it in %s" % lang)
 
-    def note_output(self):
-        while self.an is not None and self.an.canReadLine():
-            try:
-                msg = json.loads(bytes(self.an.readLine()).decode("utf-8", "replace"))
-            except ValueError:
-                continue
-            if msg.get("state") == "Announce":
-                self.got_note(msg.get("language", ""), msg.get("text", ""))
-            elif msg.get("state") == "Working" and msg.get("download") and self.settings_dialog is not None:
-                self.settings_dialog.writing(self.an_lang, True, msg["download"])
-            elif msg.get("state") == "Error":
-                say("Announcement failed: %s" % msg.get("detail", ""))
+    def note_line(self, line):
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return
+        if msg.get("state") == "Announce":
+            self.got_note(msg.get("language", ""), msg.get("text", ""))
+        elif msg.get("state") == "Working" and msg.get("download") and self.settings_dialog is not None:
+            self.settings_dialog.writing(self.an_lang, True, msg["download"])
+        elif msg.get("state") == "Error":
+            say("Announcement failed: %s" % msg.get("detail", ""))
 
-    def note_finished(self, _code, _status):
-        self.note_output()
-        proc, self.an = self.an, None
-        if proc is not None:
-            proc.deleteLater()
+    def note_finished(self):
+        self.an = None
         if self.settings_dialog is not None:
             self.settings_dialog.writing(self.an_lang, False)
 
@@ -1116,39 +1087,34 @@ class App(QObject):
     def start_naming(self, wav):
         self.hl_wav = wav
         say("Highlight names %s" % wav)
-        self.hl = QProcess(self)
-        self.hl.readyReadStandardOutput.connect(self.naming_output)
-        self.hl.finished.connect(self.naming_finished)
-        self.hl.start(child_python()[0], child_python()[1:] + ["localrecorder.notes", "--highlights",
-                      str(marks.highlights_path(wav)), str(naming.transcript_path(Path(wav), "srt")), "--from-app"])
+        self.hl = proc = child.Child()
+        proc.line.connect(lambda line: proc is self.hl and self.naming_line(line))
+        proc.finished.connect(lambda _code, err: proc is self.hl and self.naming_finished(err))
+        proc.start(child.python("localrecorder.notes", "--highlights", str(marks.highlights_path(wav)),
+                                str(naming.transcript_path(Path(wav), "srt")), "--from-app"))
 
-    def naming_output(self):
-        while self.hl is not None and self.hl.canReadLine():
+    def naming_line(self, line):
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return
+        if msg.get("state") == "Highlight":
             try:
-                msg = json.loads(bytes(self.hl.readLine()).decode("utf-8", "replace"))
-            except ValueError:
-                continue
-            if msg.get("state") == "Highlight":
-                try:
-                    if marks.set_highlight_title(self.hl_wav, msg["from"], msg["to"], msg.get("title", "")):
-                        say("Highlight named: %s" % msg.get("title", ""))
-                except (OSError, KeyError) as e:
-                    say("Could not keep a highlight's name: %r" % e)
-                same = Path(self.hl_wav).with_suffix("")   # the window may have the M4A by now
-                for win in self.players.values():
-                    if Path(win.wav).with_suffix("") == same and win.isVisible():
-                        win.set_highlights(marks.read_highlights(win.wav))
-            elif msg.get("state") == "Error":
-                say("Highlight names failed: %s" % msg.get("detail", ""))
+                if marks.set_highlight_title(self.hl_wav, msg["from"], msg["to"], msg.get("title", "")):
+                    say("Highlight named: %s" % msg.get("title", ""))
+            except (OSError, KeyError) as e:
+                say("Could not keep a highlight's name: %r" % e)
+            same = Path(self.hl_wav).with_suffix("")   # the window may have the M4A by now
+            for win in self.players.values():
+                if Path(win.wav).with_suffix("") == same and win.isVisible():
+                    win.set_highlights(marks.read_highlights(win.wav))
+        elif msg.get("state") == "Error":
+            say("Highlight names failed: %s" % msg.get("detail", ""))
 
-    def naming_finished(self, _code, _status):
-        self.naming_output()
-        proc, self.hl = self.hl, None
-        if proc is not None:
-            err = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
-            if err:
-                say("Notes helper said: " + err[-3000:])
-            proc.deleteLater()
+    def naming_finished(self, err):
+        self.hl = None
+        if err:
+            say("Notes helper said: " + err[-3000:])
 
     def save_highlights(self, wav, items):
         try:
@@ -1159,21 +1125,14 @@ class App(QObject):
 
     def stop_notes(self):
         """At exit: its stdin closes, so it stops llama-server before it goes."""
-        for name in ("an", "hl"):
-            an = getattr(self, name)
-            setattr(self, name, None)
-            if an is not None:
-                an.finished.disconnect()
-                an.closeWriteChannel()
-                if not an.waitForFinished(5000):
-                    an.kill()
-        proc, self.nt = self.nt, None
-        if proc is not None:
-            proc.finished.disconnect()
-            proc.closeWriteChannel()
-            if not proc.waitForFinished(5000):
-                proc.kill()
-                proc.waitForFinished(3000)
+        for name in ("an", "hl", "nt"):
+            proc = getattr(self, name)
+            setattr(self, name, None)   # what it says from now on is ignored
+            if proc is not None:
+                proc.close_input()
+                if not proc.wait(5):
+                    proc.kill()
+                    proc.wait(3)
 
     def keep_notes(self, wav, n):
         """A to-do ticked off in the notes."""
@@ -1191,20 +1150,8 @@ class App(QObject):
             win.set_notes_format(fmt)
 
     def index_meaning(self):
-        """Readies new transcripts for search by meaning, in the background (meaning.py)."""
-        from . import meaning
-        folder = Path(self.s.folder)
-
-        def run():
-            try:
-                done = meaning.index_folder(folder)
-                if done:
-                    say("Ready for search by meaning: %d transcript(s)" % done)
-            except meaning.Stopped:
-                say("Search by meaning: indexing stopped at exit, goes on at the next start")
-            except Exception as e:
-                say("Search by meaning not ready: %r" % e)
-        meaning.submit(run)
+        """Readies new transcripts for search by meaning, in the engine (meaning.py)."""
+        self.engine.index(self.s.folder)
 
     # ------------------------------------------------------------ shrinking to M4A
     def in_use(self):
@@ -1227,15 +1174,15 @@ class App(QObject):
             return
         self.shrink_wav = str(todo[0])
         self.shrink_size = todo[0].stat().st_size
-        self.shrinking = QProcess(self)
-        self.shrinking.finished.connect(self.shrink_finished)
-        self.shrinking.start(child_python()[0], child_python()[1:] + ["localrecorder.audio", "shrink", self.shrink_wav])
+        self.shrinking = proc = child.Child()
+        out = []
+        proc.line.connect(out.append)
+        proc.finished.connect(lambda code, err: proc is self.shrinking and self.shrink_finished(code, err, out))
+        proc.start(child.python("localrecorder.audio", "shrink", self.shrink_wav), low_priority=True)
 
-    def shrink_finished(self, code, _status):
-        proc, self.shrinking = self.shrinking, None
-        out = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace").strip().splitlines()
-        err = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
-        proc.deleteLater()
+    def shrink_finished(self, code, err, out):
+        self.shrinking = None
+        out = [x for x in out if x.strip()]
         try:
             msg = json.loads(out[-1]) if out else {}
         except ValueError:
@@ -1323,20 +1270,18 @@ class App(QObject):
         self.stop_notes()
         for win in list(self.players.values()):
             win.close()     # stops playing
-        if "localrecorder.meaning" in sys.modules:
-            sys.modules["localrecorder.meaning"].stop()   # else exit waits for a transcript being indexed
+        self.engine.close()   # it ends by itself, indexing or not
         self.qapp.exit(0)   # quit() would ask the windows, and the panel says no
 
     def copy_report(self):
         """Settings: the end of the log for a bug report, with names, paths and the calls' words taken out."""
         import getpass
         import platform
-        from . import devices
         try:
             lines = log_path().read_text(encoding="utf-8", errors="replace").splitlines()[-400:]
         except OSError:
             lines = []
-        names = [d.name for d in devices.speakers() + devices.microphones()] + [self.s.speakers_name, self.s.microphone_name]
+        names = [name for _, name in self.engine.speakers + self.engine.mics] + [self.s.speakers_name, self.s.microphone_name]
         head = "%s %s on %s %s, Python %s, Qt %s" % (APP_NAME, VERSION, platform.system(), platform.release(),
                                                     platform.python_version(), QGuiApplication.platformName())
         try:
@@ -1362,10 +1307,11 @@ class App(QObject):
         say("Uninstall: now %s; after exit %s; kept %s" % (p.now, p.later, p.kept))
         self.stop_transcriber()
         self.stop_notes()
-        if self.shrinking is not None:
-            self.shrinking.finished.disconnect()
-            self.shrinking.kill()
-            self.shrinking.waitForFinished(3000)
+        proc, self.shrinking = self.shrinking, None
+        if proc is not None:
+            proc.kill()
+            proc.wait(3)
+        self.engine.close()
         shortcut.unregister_all()
         if sys.platform == "win32":
             from . import appid
@@ -1396,7 +1342,7 @@ def show_in_folder(wav):
     """Opens the folder with the file selected, through the freedesktop file manager interface
     where there is one."""
     if sys.platform == "win32":
-        subprocess.Popen(["explorer", "/select,", wav])
+        child.detached(["explorer", "/select,", wav])
         return
     try:
         r = subprocess.run(["dbus-send", "--session", "--dest=org.freedesktop.FileManager1", "--type=method_call",

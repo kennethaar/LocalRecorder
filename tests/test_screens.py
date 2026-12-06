@@ -451,7 +451,7 @@ def _asker():
     f = SimpleNamespace(state="Ready", ask_step=0, ask_app="", for_call=False)
     f.start = lambda title="": (started.append(title), setattr(f, "state", "Starting"))
     f.tell_others = lambda: copied.append(1)
-    f.show_state = f.show_panel = f.stop = f.ready_capture = f.drop_ready_capture = lambda: None
+    f.show_state = f.show_panel = f.stop = f.ready_capture = f.drop_ready_capture = f.keep_ready = lambda: None
     for name in ("toggle", "ask", "ask_next", "cancel_ask"):
         setattr(f, name, getattr(App, name).__get__(f))
     return f, started, copied

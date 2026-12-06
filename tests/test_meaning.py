@@ -118,8 +118,11 @@ def test_the_search_window_lists_similar_lines_under_their_own_heading(folder, m
     app = QApplication.instance() or QApplication([])
     path, old, new = folder
     monkeypatch.setattr(meaning, "shared_model", lambda: FakeModel())
-    monkeypatch.setattr(meaning, "submit", lambda fn: fn())          # at once, for the test
-    w = RecordingsWindow(path)
+
+    def similar(folder, q, exact, done):   # the engine's search, at once, for the test
+        meaning.index_folder(folder)
+        done(meaning.similar(meaning.shared_model(), folder, q, exact))
+    w = RecordingsWindow(path, similar=similar)
     w.box.setText("beach")
     w.search()
     while w.busy:   # the folder is read on a thread

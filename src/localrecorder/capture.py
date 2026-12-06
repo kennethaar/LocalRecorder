@@ -5,11 +5,13 @@ what the call app plays, where that can be done (callaudio.py); else the speaker
 Runs as its own process, so a busy or stuck window never stalls the audio:
 
     python -m localrecorder.capture <out.partial.wav> [--mic ID] [--speakers ID] [--only-me] [--app NAME]
-    python -m localrecorder.capture --ready [...]   started ahead: waits for "go <out>" on stdin
+    python -m localrecorder.capture --ready         started with the app: loads, then waits
 
-Started ahead (--ready), while the app asks first, it loads and opens the devices, and throws
-away what they hear: "go <out.partial.wav>" keeps all from that instant on, so a recording starts
-the moment the user says they agreed. Any other line or EOF ends it without writing a file.
+Started with the app (--ready), it loads and waits, opening nothing. When the panel asks first,
+"open {"mic": ID, "speakers": ID, "only_me": bool, "app": NAME}" opens the devices, and what
+they hear is thrown away: "go <out.partial.wav>" keeps all from that instant on, so a recording
+starts the moment the user says they agreed. "go" without "open" opens them then. Any other
+line or EOF ends it without writing a file.
 
 It reports one JSON object per line on stdout:
 
@@ -431,9 +433,22 @@ def main(argv=None):
     p.add_argument("--app", default="", help="the call app, as call detection names it")
     a = p.parse_args(argv)
     if a.ready:
-        # Started while the app asks first: it loads and opens the devices before they
-        # agree, and writes from the instant of "go" (2026-12-05). Nothing is written before.
-        return run("", a.mic, a.speakers, a.only_me, a.max_seconds, a.app, wait_go=read_go)
+        # Started with the app: the slow part (numpy, the sound library) is done long before
+        # anyone agrees (2026-12-05). Nothing is opened until "open", nothing written before "go".
+        t = time.monotonic()
+        try:
+            devices._sc()
+        except Exception:
+            pass   # run() says what is wrong, once told to go
+        say("Loaded in %.1f s, ready to record" % (time.monotonic() - t))
+        line = sys.stdin.readline().strip()
+        if line.startswith("go "):
+            return run(line[3:].strip(), a.mic, a.speakers, a.only_me, a.max_seconds, a.app)
+        if not line.startswith("open "):
+            return 0
+        o = json.loads(line[5:])
+        return run("", o.get("mic", ""), o.get("speakers", ""), bool(o.get("only_me")), a.max_seconds,
+                   o.get("app", ""), wait_go=read_go)
     if not a.out:
         p.error("the recording's path is needed")
     return run(a.out,a.mic, a.speakers, a.only_me, a.max_seconds, a.app)

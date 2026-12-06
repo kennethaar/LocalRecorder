@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.18.1 - 2026-12-06
+
+- Windows: each helper starts as one process, not two (the env's redirector, then Python):
+  about half a second sooner on a quiet PC, more on a busy one.
+- Windows: every window shows whole on its screen, title bar and buttons included, measured as
+  Windows draws it. A transcript window could open where Minimize was out of reach.
+- Windows: a transcript opened from Summary ready, or from Recordings, comes in front of other
+  windows and has the focus.
+
+## 0.18.0 - 2026-12-06
+
+- Windows: the panel, the recording window and the transcript answer at once. The app no longer
+  loads the slow libraries itself; a helper, started with the app, plays recordings, searches by
+  meaning, lists the sound devices and checks for updates.
+- Windows: starting a helper (recorder, transcriber, summary, M4A) never holds the window. On a
+  PC whose virus scanner checks each new program, that took up to 10 seconds.
+- Summary ready: a click opens the transcript in front of other windows.
+
+## 0.17.7 - 2026-12-06
+
+- Recording: the recorder loads with the app and again after each recording, so They agreed:
+  Record no longer waits seconds for it to load.
+- Log: says how long Loading the recorder... showed before it recorded (Recording ... s after Start).
+
 ## 0.17.6 - 2026-12-06
 
 - Recordings: typing in the search box never holds the window. Transcripts are read on their own
