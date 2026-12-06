@@ -41,6 +41,9 @@ Contracts that must not drift:
 
 ## Run and test
 
+**Waiting for a Windows test:** written down while it records (0.18.3). On Windows, when asked
+to test it, follow [docs/windows-test-live.md](docs/windows-test-live.md) and report as it says.
+
     .venv/bin/python -m localrecorder                  # dev run
     .venv/bin/python -m pytest -q                      # before every commit
     LOCALRECORDER_LIVE=1 .venv/bin/python -m pytest -q # also the real sound devices
