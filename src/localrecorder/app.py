@@ -16,7 +16,7 @@ from PySide6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QI
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QSystemTrayIcon
 
-from . import APP_NAME, VERSION, announce, child, detect, engine, instance, log, marks, naming, shortcut, states, transcript, update, wav
+from . import APP_NAME, VERSION, announce, child, detect, engine, instance, live, log, marks, naming, shortcut, states, transcript, update, wav
 from .paths import app_dir, log_path, tell_launcher
 from .background import Latest
 from .settings import Settings
@@ -75,6 +75,7 @@ class App(QObject):
         self.cap_final = False
         self.started_at = 0.0   # when start() said go: the log times Starting...
         self.levels = (0, 0)
+        self.live = None            # writes down the recording while it runs (live.py)
         # Transcribing
         self.tx = None
         self.tx_wav = ""
@@ -370,6 +371,7 @@ class App(QObject):
         if self.state not in ("Recording", "Starting") or self.cap is None:
             return
         say("Stop recording")
+        self.stop_live()   # first: it lets go of the file before the capture renames it
         self.cap.write("stop\n")
         self.phase = ""
         self.state = "Saving"
@@ -409,6 +411,7 @@ class App(QObject):
         if st == "Recording" and self.state == "Starting":
             say("Recording %.1f s after Start" % (time.monotonic() - self.started_at))
             self.state = "Recording"
+            self.start_live()
             self.part_start = time.monotonic()
             if not self.session_start:
                 self.session_start = time.monotonic()
@@ -418,10 +421,12 @@ class App(QObject):
             self.saved(Path(msg["path"]), st, msg.get("note", ""), msg.get("full", False))
         elif st == "Error":
             self.cap_final = True
+            self.stop_live()
             say("Recording failed: %s" % msg.get("detail"))
             self.attention("Recording failed", msg.get("detail", ""))
 
     def capture_finished(self, code, err):
+        self.stop_live()
         cap, self.cap = self.cap, None
         if cap is not None and err:
             say("Capture helper said: " + err[-2000:])
@@ -447,12 +452,15 @@ class App(QObject):
         # A part that stopped early while the call is still on: go on in a new part at once.
         again = kind == "Incomplete" and by_itself and bool(self.call.active)
         self.for_call_kept = self.for_call
+        self.stop_live()
         if self.pending_title:
             new = naming.rename_recording(path, self.pending_title)
             say(("Renamed to %s" % new) if new else "Could not rename to '%s'" % self.pending_title)
             path = new or path
             if not nxt:
                 self.pending_title = ""
+        if self.rec_path:
+            live.adopt(self.rec_path, path, app_dir())
         if self.marks:
             try:
                 marks.write(path, self.marks)
@@ -475,6 +483,18 @@ class App(QObject):
                 "The recording stopped early during a call: starting again")
             self.next_phase = "" if nxt else "Again"
             self.continuing = True   # starts when the helper has exited
+
+    def start_live(self):
+        """Writes down the recording while it runs, one core per side (DESIGN.md section 26)."""
+        self.stop_live()
+        self.live = child.Child()
+        self.live.start(child.python("localrecorder.live", str(self.rec_path), str(app_dir())), low_priority=True)
+
+    def stop_live(self):
+        """Never waits: its parts are always whole, and it reads the file letting others rename it."""
+        proc, self.live = self.live, None
+        if proc is not None:
+            proc.kill()
 
     def attention(self, status, detail):
         self.state = "Attention required"
@@ -534,6 +554,7 @@ class App(QObject):
             QMessageBox.information(None, "Rename", "A recording with that name is there already, or the file is in use.")
             return None
         say("Renamed to %s" % new)
+        live.adopt(wav, new, app_dir())
         if self.tx_wav == wav:
             self.tx_wav = str(new)
         if self.nt_wav == wav:
@@ -1366,6 +1387,7 @@ class App(QObject):
         self.exit_now()
 
     def exit_now(self):
+        self.stop_live()
         self.drop_ready_capture()
         self.stop_notes()
         self.let_models_go()

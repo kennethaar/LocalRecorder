@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.3 - 2026-12-07
+
+- Transcripts: written down while the call goes on (0.18.3, made beside 0.19) is in this version too.
+
 ## 0.19.2 - 2026-12-07
 
 - Recording: in a call, Others is your speakers again, not only the call app. Windows cannot
@@ -26,6 +30,13 @@
 - Settings: Keep the AI loaded. The next transcript and summary start sooner (a second
   transcript took 14 s instead of 40 s), but about 6 GB of memory stays in use. Off by default.
 - README: what the app needs in memory, with and without the AI kept loaded.
+
+## 0.18.3 - 2026-12-06
+
+- Transcripts: speech is written down while the call goes on, on one core for Others and one for
+  Me, so the transcript is ready soon after Stop. Nothing new on screen.
+- Transcripts: a side already written down during the call loads no speech model after Stop.
+- Calls: nothing is downloaded while recording; the first transcript ever is still made after Stop.
 
 ## 0.18.2 - 2026-12-06
 

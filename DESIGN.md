@@ -529,6 +529,52 @@ reviewed by the maintainer:
   summary helper lets the PC sleep again. The recorder is always kept ready (35 MB): its load
   is what lost the first words (section 22).
 
+### 27. Written down while it records, one core per side (0.18.3)
+
+A 105-minute call meant about 25 minutes of waiting after Stop (section 10's timings). Nothing
+required the wait: speech that has ended can be written down while the call goes on. The
+maintainer asked for it on 2026-12-06 with one limit, **one core per side**, and picked mockup A
+of three (A: nothing new on screen; B: "Written down so far" in the ⋯ tooltip; C: a line under
+the panel when it falls behind). Krug: nothing here asks the user to do anything.
+
+- **`live.py`, a third child process**, starts when the capture says Recording and reads the
+  growing `.partial.wav` every 2 s. One thread per side, one shared model:
+  CTranslate2 `cpu_threads=1, num_workers=2` for Whisper, onnxruntime intra/inter-op 1 for
+  Parakeet, numpy's maths libraries held to one thread, below normal priority as the transcriber.
+  A stretch of speech is written down once it ended 2 s before the end of what is on disk.
+- **The language is found during the call** with turbo on the two cores, from the loudest 30 s,
+  once the sides hold 30 s of speech (or after 3 min with 5 s). Then the model for that language
+  loads, as in section 10.
+- **Nothing downloads during a call.** When a model is not on the PC yet (the first transcript
+  ever), the helper does nothing and the transcriber does it all, as before.
+- **Hand-over through files, as resuming (section 4).** After each stretch a side's live part is
+  saved whole: language, model, how far it got (a 16 kHz sample position), and its lines. After
+  Stop the transcriber writes down only the rest of each side, on every core, and removes the
+  echo over the whole call as before. A side whose rest is silent loads no model at all. A live
+  part from another model, or longer than the file, is ignored.
+- **The same sample means the same moment** to both readers: the downsampler is shared
+  (`transcribe.Downsampler`) and gives the same output however the input is cut. Tested.
+- **The app kills the helper before it tells the capture to stop**, and when a recording is saved
+  by itself (file full, a device lost). Parts are written then renamed, so a kill loses at most
+  the stretch in hand. The helper opens the WAV only to read, a moment at a time, and on Windows
+  with delete sharing, so it can never stop the capture renaming the file. Its parts are named
+  after the recording's path and follow it when it is saved and renamed; parts of a recording
+  never transcribed are dropped after two days.
+- **Falling behind** is safe: a side more than 30 min behind takes no more sound (memory stays
+  under about 120 MB per side) and the transcriber does the rest after Stop.
+- **Measured on beta** (i5-8500, 5 min of real Norwegian speech per side with 3 s pauses, both
+  sides at once, one core each): Parakeet 0.06 to 0.08 × real time, so English keeps up with
+  room to spare; large-v3 2.3 to 2.7 × real time, so other languages fall behind. A side in a
+  real call speaks perhaps half the time, so large-v3 gets through roughly two thirds of a call
+  during it; that share is still not waited for after Stop. End to end, a 186 s English test
+  call written in real time: the transcript was ready 1.0 s after Stop, against 18 s without,
+  with the same words (a few commas became full stops: each stretch is read alone, not in
+  batches of 8).
+
+Left: the hint (the recording's name) does not steer the Whisper lines written during the call;
+Parakeet takes no hint anyway. Windows is not measured; the log says, per side, how many lines
+and seconds were written down live and how long the rest took after Stop.
+
 ## Similar projects (researched 2026-12-02)
 
 | Project | Platforms | Capture | Speech | Take-away |

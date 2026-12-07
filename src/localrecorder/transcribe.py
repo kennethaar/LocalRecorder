@@ -78,25 +78,37 @@ def folder_bytes(folder):
     return total
 
 
+def _model_files(model_name):
+    """(repo, files to fetch, files that must be there)."""
+    if model_name == ENGLISH_MODEL:
+        return PARAKEET_REPO, PARAKEET_FILES, PARAKEET_FILES   # its files come down side by side
+    from faster_whisper.utils import _MODELS
+    return (_MODELS.get(model_name, model_name),
+            ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"], ["model.bin"])
+
+
+def cached_model(model_name):
+    """The model's folder when it is on this PC, else None. Never downloads."""
+    from huggingface_hub import try_to_load_from_cache
+    repo, _, needed = _model_files(model_name)
+    cached = [try_to_load_from_cache(repo, f) for f in needed]
+    return os.path.dirname(cached[0]) if all(isinstance(c, str) for c in cached) else None
+
+
 def get_speech_model(model_name, stall=300):
     """Downloads the speech model the first time, showing how far it is. Returns its folder."""
-    from huggingface_hub import HfApi, constants, snapshot_download, try_to_load_from_cache
+    from huggingface_hub import HfApi, constants, snapshot_download
 
+    repo, patterns, _ = _model_files(model_name)
     if model_name == ENGLISH_MODEL:
-        repo, patterns = PARAKEET_REPO, PARAKEET_FILES
-        needed = patterns      # its files come down side by side: all of them, or download
-
         def download_model(_):
             return snapshot_download(repo, allow_patterns=patterns)
     else:
-        from faster_whisper.utils import _MODELS, download_model
-        repo = _MODELS.get(model_name, model_name)
-        patterns = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
-        needed = ["model.bin"]
-    cached = [try_to_load_from_cache(repo, f) for f in needed]
-    if all(isinstance(c, str) for c in cached):
+        from faster_whisper.utils import download_model
+    folder = cached_model(model_name)
+    if folder:
         say("Speech model %s is on this PC" % repo)
-        return os.path.dirname(cached[0])
+        return folder
     try:
         info = HfApi().model_info(repo, files_metadata=True, timeout=30)
         total = sum(s.size or 0 for s in info.siblings if any(fnmatch.fnmatch(s.rfilename, p) for p in patterns))
@@ -173,6 +185,39 @@ def lowpass(rate, cutoff, taps=127):
     return (h / h.sum()).astype(np.float32)
 
 
+class Downsampler:
+    """Stereo float32 at the recording's rate to 16 kHz, fed in pieces of any size. The output
+    is the same however the input is cut, so a sample position counted while a recording grows
+    (live.py) means the same sample to read_channels once it is saved."""
+
+    def __init__(self, rate):
+        import numpy as np
+        self.rate = rate
+        self.factor = rate // SAMPLE_RATE if rate % SAMPLE_RATE == 0 else 0
+        self.h = lowpass(rate, 0.45 * SAMPLE_RATE) if self.factor > 1 else None
+        self.tail = np.zeros((0, 2), np.float32)
+
+    def feed(self, data):
+        """(n, 2) at the recording's rate -> (m, 2) float32 at 16 kHz."""
+        import numpy as np
+        if self.factor == 1:
+            return data.astype(np.float32)
+        if self.factor > 1:
+            # Filter with the piece before's tail, so piece edges leave no clicks, then keep
+            # every factor-th sample.
+            buf = np.concatenate([self.tail, data])
+            keep = len(buf) - (len(self.h) - 1)
+            if keep <= 0:
+                self.tail = buf
+                return np.zeros((0, 2), np.float32)
+            usable = keep - keep % self.factor
+            out = np.stack([np.convolve(buf[:, c], self.h, "valid")[:usable:self.factor] for c in (0, 1)], 1)
+            self.tail = buf[usable:]
+            return out.astype(np.float32)
+        t = np.arange(0, len(data), self.rate / SAMPLE_RATE)
+        return np.stack([np.interp(t, np.arange(len(data)), data[:, c]) for c in (0, 1)], 1).astype(np.float32)
+
+
 def read_channels(wav):
     """(left, right) as float32 mono at 16 kHz. The recording (WAV or M4A) is read here, in
     blocks, rather than by faster-whisper's reader, which breaks whenever PyAV changes its API."""
@@ -182,32 +227,16 @@ def read_channels(wav):
     left, right = [], []
     src = open_source(wav)
     try:
-        rate = src.rate
-        whole = rate % SAMPLE_RATE == 0
-        factor = rate // SAMPLE_RATE if whole else 0
-        h = lowpass(rate, 0.45 * SAMPLE_RATE) if factor > 1 else None
-        tail = np.zeros((0, 2), np.float32)
+        down = Downsampler(src.rate)
         pos = 0
         while True:
-            data = src.read(pos, rate * 60)
+            data = src.read(pos, src.rate * 60)
             if not len(data):
                 break
             pos += len(data)
-            if factor == 1:
-                out = data
-            elif factor > 1:
-                # Filter with the block before's tail, so block edges leave no clicks, then keep
-                # every factor-th sample.
-                buf = np.concatenate([tail, data])
-                keep = len(buf) - (len(h) - 1)
-                usable = keep - keep % factor
-                out = np.stack([np.convolve(buf[:, c], h, "valid")[:usable:factor] for c in (0, 1)], 1)
-                tail = buf[usable:]
-            else:
-                t = np.arange(0, len(data), rate / SAMPLE_RATE)
-                out = np.stack([np.interp(t, np.arange(len(data)), data[:, c]) for c in (0, 1)], 1)
-            left.append(out[:, 0].astype(np.float32))
-            right.append(out[:, 1].astype(np.float32))
+            out = down.feed(data)
+            left.append(out[:, 0])
+            right.append(out[:, 1])
     finally:
         src.close()
     if not left:
@@ -267,6 +296,17 @@ def rows_of(segments, speaker):
             end = w.end
         add(start, end, line)
     return rows
+
+
+def shift_rows(rows, seconds):
+    """Rows with their times moved later by seconds."""
+    if not seconds:
+        return list(rows)
+    out = []
+    for r in rows:
+        start, end, rest = r.split("\t", 2)
+        out.append("%.3f\t%.3f\t%s" % (float(start) + seconds, float(end) + seconds, rest))
+    return out
 
 
 class _Word:
@@ -417,6 +457,7 @@ def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
     language = next((p[0] for p in saved.values() if p), None)
     speakers = [("Others", "Writing down what others said"), ("Me", "Writing down what you said")]
     to_write = [s for s, _ in speakers if saved[s] is None]
+    skipped, before = {"Others": 0.0, "Me": 0.0}, {"Others": [], "Me": []}   # the live part's share
 
     if to_write:
         t = time.time()
@@ -428,6 +469,22 @@ def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
                 say("%s is silent: skipped" % sp)
                 to_write.remove(sp)
                 saved[sp] = (language or "", [])
+        # What was written down while it recorded (live.py): only the rest is left to do.
+        from . import live
+        live_parts = live.part_paths(wav, work_dir)
+        if language is None and model_name != ENGLISH_MODEL:
+            language = next((p[0] for p in map(live.read_part, live_parts.values()) if p), None)
+        for sp in list(to_write):
+            got = language and live.usable(live_parts[sp], model_name or model_for(language), len(audio[sp]))
+            if not got:
+                continue
+            until, rows, _ = got
+            say("%s: %d lines and %.0f s already written down while recording" % (sp, len(rows), until / SAMPLE_RATE))
+            audio[sp], skipped[sp], before[sp] = audio[sp][until:], until / SAMPLE_RATE, rows
+            if silent(audio[sp]):
+                to_write.remove(sp)
+                write_part(parts[sp], language, rows)
+                saved[sp] = read_part(parts[sp])
     if to_write:
         from faster_whisper import BatchedInferencePipeline
         threads = threads or thread_count(recording=True)
@@ -488,6 +545,7 @@ def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
                     if not out_of_memory(e) or k == len(BATCH_SIZES) - 1:
                         raise
                     say("Out of memory with %d pieces at once (%r); trying again with %d" % (size, e, BATCH_SIZES[k + 1]))
+            rows = before[sp] + shift_rows(rows, skipped[sp])
             write_part(parts[sp], language, rows)
             saved[sp] = read_part(parts[sp])
 
@@ -502,6 +560,8 @@ def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
             p.unlink()
         except OSError:
             pass
+    from . import live
+    live.remove(wav, work_dir)
     say("Transcript ready: %d lines" % len(cleaned))
     emit(state="Done", percent=100, step=4, detail="Transcript ready", language=language or "")
 
