@@ -4,14 +4,16 @@ Layout rules from the Windows app: the same margin all round, one primary button
 right, quiet links on the row above it, no space held for hidden controls. The panel and the
 recording window never take focus: the user is typing in a call."""
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QProgressBar, QPushButton, QSlider, QTextBrowser, QVBoxLayout, QWidget)
 
-from . import APP_NAME, devices
+from . import APP_NAME, VERSION, devices
 
+TITLE = "%s %s" % (APP_NAME, VERSION)   # every title bar: which version runs
 DOT = "·"
 QUIET = "color: palette(placeholder-text);"
 
@@ -129,7 +131,7 @@ class Floating(QWidget):
         kind = Qt.WindowType.Window if in_taskbar else Qt.WindowType.Tool
         super().__init__(None, kind | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(TITLE)
         self.can_close = lambda: True
         self.minimise_on_close = in_taskbar
         self.box = QVBoxLayout(self)
@@ -435,7 +437,8 @@ class Panel(Floating):
             self.box.setSpacing(0)
             title = QHBoxLayout()
             title.setContentsMargins(12, 2, 4, 2)
-            title.addWidget(_label(APP_NAME, quiet=True, wrap=False))
+            self.title_label = _label(TITLE, quiet=True, wrap=False)
+            title.addWidget(self.title_label)
             title.addStretch(1)
             title.addWidget(self.hide_button)
             self.title = QWidget()
@@ -657,7 +660,7 @@ class SettingsDialog(QDialog):
         test bar's source, measured in the engine. This process never opens a sound device."""
         super().__init__()
         self.make_meter = meter
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(TITLE)
         self.s = s
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
@@ -730,6 +733,16 @@ class SettingsDialog(QDialog):
             self.autostart = QCheckBox("Start with the computer")
             self.autostart.setChecked(detect.autostart_on())
             lay.addWidget(self.autostart)
+
+        # Speed or memory (2026-12-06): off, the models leave memory after each job.
+        lay.addSpacing(12)
+        lay.addWidget(_label("Speed"))
+        self.keep_models = QCheckBox(_states().KEEP_AI[0])
+        self.keep_models.setChecked(s.keep_models)
+        lay.addWidget(self.keep_models)
+        cost = _label(_states().KEEP_AI[1], quiet=True)
+        cost.setContentsMargins(24, 0, 0, 0)
+        lay.addWidget(cost)
 
         self._announcement(lay, system_lang)
 
@@ -929,6 +942,7 @@ class SettingsDialog(QDialog):
         s.microphone_name = self.mics.currentText().removesuffix(" (not connected)") if s.microphone else ""
         if self.detect is not None:
             s.detect = self.detect.isChecked()
+        s.keep_models = self.keep_models.isChecked()
         from . import announce
         self.notes[self.shown_lang] = self.note.toPlainText()
         for lang, text in self.notes.items():
@@ -942,7 +956,7 @@ class Welcome(QDialog):
 
     def __init__(self, shortcut):
         super().__init__()
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(TITLE)
         self.only_me = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
@@ -975,7 +989,7 @@ class UninstallDialog(QDialog):
 
     def __init__(self, trash, models_size, folder):
         super().__init__()
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(TITLE)
         t = _states().uninstall_lines(trash, models_size, folder)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
@@ -1683,18 +1697,22 @@ class TranscriptWindow(QWidget):
     Ctrl+F searches, Enter goes to the next match. Rename and Show in folder are here too.
     Opened from Summary ready, Recordings or the recording window, the summary first."""
     closed = Signal()
+    switch = Signal(str)        # another recording picked in Recordings ▾
+    all_recordings = Signal()   # All recordings... in it
 
     def __init__(self, title, segs, player, can_play, open_text, transcribe_again, rename, show_folder, marks=(),
                  save_marks=lambda seconds: None, notes=None, notes_status="", save_notes=lambda n: None,
                  write_notes=lambda: None, notes_format="Email", save_format=lambda fmt: None,
-                 highlights=(), save_highlights=lambda items: None, name_highlights=lambda: None):
+                 highlights=(), save_highlights=lambda items: None, name_highlights=lambda: None,
+                 recordings=None):
         """marks: the times pressed, from the .marks file. save_marks(seconds): writes them
         back after the user moved one. notes: the .notes (summary, to-dos...), or None with
         notes_status saying why (states.notes_status). save_notes(notes): after a tick.
         write_notes(): Write summary / Try again. notes_format: what Copy notes copies, one of
         notes.FORMATS; save_format(fmt): another was picked from its arrow. highlights: from the
         .highlights file; save_highlights(items) writes them back; name_highlights() asks the
-        local AI to name the new ones."""
+        local AI to name the new ones. recordings(): naming.by_time of the folder, for
+        Recordings ▾ (read off the window thread); None: no such button."""
         from PySide6.QtGui import QKeySequence, QShortcut
         from PySide6.QtWidgets import QBoxLayout, QFrame, QMenu, QScrollArea, QToolButton
         from . import marks as marks_mod, notes as notes_mod, states, transcript
@@ -1707,7 +1725,7 @@ class TranscriptWindow(QWidget):
         self.save_highlights, self.name_highlights = save_highlights, name_highlights
         self.notes, self.save_notes, self.write_notes = notes, save_notes, write_notes
         self.notes_format, self.save_format = notes_format, save_format
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(TITLE)
         self.nstatus = (notes_status, 0, 0, "", "")
         self.tags = {}
         screen = QGuiApplication.primaryScreen().availableGeometry()
@@ -1723,6 +1741,22 @@ class TranscriptWindow(QWidget):
         self.heading.setFont(f)
         self.heading.setWordWrap(True)
         top.addWidget(self.heading, 1)
+        # Recordings ▾: switch to another call without going back to the tray (2026-12-06).
+        self.recordings_button = QToolButton()
+        self.recordings_button.setText("Recordings")
+        self.recordings_button.setAutoRaise(True)
+        self.recordings_button.setToolTip("Open another recording")
+        self.recordings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.recordings_button.setMenu(QMenu(self.recordings_button))
+        self.recordings_button.menu().aboutToShow.connect(self.fill_recordings)
+        self.list_recordings, self._recordings = recordings, None
+        if recordings is None:
+            self.recordings_button.hide()
+        else:
+            from .background import Latest
+            self.recordings_looker = Latest("recordings", self)
+            self.recordings_looker.run(recordings, self._got_recordings)
+        top.addWidget(self.recordings_button, 0, Qt.AlignmentFlag.AlignTop)
         self.more = _more_button("More")
         more = QMenu(self.more)
         for text, do in (("Show in folder", show_folder), ("Show text file", open_text), ("Transcribe again", transcribe_again),
@@ -2216,6 +2250,38 @@ class TranscriptWindow(QWidget):
         self.copy_button.setText("Copied")
         self.copy_timer.start()
 
+    MENU_RECORDINGS = 25   # the newest in Recordings ▾; All recordings... has the rest
+
+    def _got_recordings(self, listed):
+        self._recordings = listed
+
+    def fill_recordings(self):
+        """Recordings ▾, as it opens: the newest under their day, this one ticked. From the list
+        read last; read again for the next time (a call saved since shows then)."""
+        from . import naming
+        listed = self._recordings
+        if listed is None:
+            listed = self._recordings = self.list_recordings()   # not read yet: once, here
+        else:
+            self.recordings_looker.run(self.list_recordings, self._got_recordings)
+        menu = self.recordings_button.menu()
+        menu.clear()
+        here = Path(getattr(self, "wav", "")).with_suffix("")
+        day = None
+        for wav, at in listed[: self.MENU_RECORDINGS]:
+            heading = self._states.day_heading(at.date()) if at else "Other"
+            if heading != day:
+                day = heading
+                menu.addSection(heading)
+            a = menu.addAction("%s  %s" % (naming.recording_title(Path(wav))[0], at.strftime("%H:%M") if at else ""))
+            a.setCheckable(True)
+            a.setChecked(Path(wav).with_suffix("") == here)   # the WAV may be an M4A by now
+            a.triggered.connect(lambda _=False, wav=str(wav): self.switch.emit(wav))
+        if not listed:
+            menu.addAction("No recordings yet.").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("All recordings...").triggered.connect(self.all_recordings.emit)
+
     def set_title(self, title):
         """The name and time; again after a rename."""
         self.title = title
@@ -2340,7 +2406,7 @@ class RecordingsWindow(QWidget):
         self._states, self._tx = states, transcript
         self.folder = folder
         self.look_similar = similar
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(TITLE)
         self.resize(560, 600)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 12)

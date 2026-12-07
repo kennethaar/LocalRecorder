@@ -443,6 +443,7 @@ selected and right-click Highlight (B), only after recording; a ✓ row under th
   before the summary it led with. Now the recording window closes, and one notification,
   Summary ready, opens the summary when clicked. Transcript ready shows only when no summary
   could be written. The recording window is on top only while a recording runs, as the panel.
+  (0.19.0: the recording window now stays until the summary is there; section 26.)
 
 ### 24. The window thread only draws and reacts (0.17.6)
 
@@ -503,6 +504,29 @@ which Qt does not know before a window shows, and a window the user asked for is
 front by joining the input of the app in front for a moment (Windows' foreground lock ignores
 activateWindow() otherwise). That last one could not be reproduced in a test: input a test makes
 counts as the test's own.
+
+### 26. No gaps between windows; speed or memory is the user's choice (0.19.0)
+
+The maintainer asked (2026-12-06) for no moment where nothing shows. Picked by Krug, to be
+reviewed by the maintainer:
+- **The launcher's window waits for the app's window.** It closed the moment Python started,
+  and the panel came a second or more later. The app makes the file `LOCALRECORDER_READY` names
+  300 ms after the panel shows (`paths.tell_launcher`); the launcher looks once a second, at
+  most 20 s. Anything that shows no window (`--help`, the app already running) says so at once.
+- **The recording window stays until the summary is there.** Section 23 closed it when the
+  transcript was done, and the summary came minutes later with nothing on screen. Now it says
+  Writing summary, with Part n of m, then Summary ready with Open summary. Still nothing opens by
+  itself, and the Summary ready notification only comes when that window was closed.
+- **Recordings ▾ in the transcript window**, beside ⋯: the 25 newest under their day, this one
+  ticked, and All recordings... for the rest and search. A pick takes this window's place. The
+  list is read off the window thread (section 24).
+- **Keep the AI loaded**, in Settings, off by default. On, the transcriber and the summary
+  helper get each job on stdin (`--stay`) and keep their models: the speech model (0.7 to
+  1.6 GB) and llama-server (4 GB on the graphics chip). Measured: a second transcript 14 s
+  instead of 40 s. Off, or the app exiting, closes their stdin and the memory is free. A kept
+  Whisper model finds the language, so the fast model is not loaded beside it. Between jobs the
+  summary helper lets the PC sleep again. The recorder is always kept ready (35 MB): its load
+  is what lost the first words (section 22).
 
 ## Similar projects (researched 2026-12-02)
 

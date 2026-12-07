@@ -3,6 +3,7 @@
     python -m localrecorder.notes <transcript.srt> <out.json> [--from-app] [--announce LANG]
     python -m localrecorder.notes --announce LANG [--from-app]
     python -m localrecorder.notes --highlights <name.highlights> <transcript.srt> [--from-app]
+    python -m localrecorder.notes --stay --from-app    (jobs on stdin, llama-server kept: serve())
 
 Runs llama.cpp's llama-server (its Vulkan build, so the graphics chip does the work; the CPU
 where there is none) with Qwen3-4B-Instruct-2507 (Q4_K_M). Both come down once, the first
@@ -490,10 +491,42 @@ def write_announcement(server, lang, alone):
         say("Announcement in %s failed: %r" % (lang, e))
 
 
-def main(argv=None):
+def let_sleep():
+    """Between jobs (--stay) the PC may sleep again."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)   # ES_CONTINUOUS alone
+
+
+def serve():
+    """--stay (Settings: Keep the AI loaded): one job per line on stdin, its arguments as a JSON
+    list, each ending in Done or Error as usual. llama-server stays up between jobs, so the next
+    summary starts at once. stdin closing (the app exits, or the setting is turned off) stops it."""
+    import queue
+    import threading
+    jobs, kept = queue.Queue(), []
+
+    def read():
+        for line in sys.stdin:
+            if line.strip():
+                jobs.put(json.loads(line))
+        for server in kept:   # the app is gone, or wants the memory back: mid-job too
+            server.close()
+        os._exit(0)
+    threading.Thread(target=read, daemon=True).start()
+    while True:
+        main(jobs.get(), kept=kept)
+        let_sleep()
+
+
+def main(argv=None, kept=None):
+    """kept: None runs llama-server for this job alone; a list (--stay) holds the one server,
+    started by the first job and used by the next."""
     import threading
     from . import transcript
     args = list(argv or sys.argv[1:])
+    if args == ["--stay", "--from-app"] and kept is None:
+        return serve()
     lang = hl = None
     if "--announce" in args:
         i = args.index("--announce")
@@ -513,16 +546,22 @@ def main(argv=None):
         if server is not None:
             server.close()
         os._exit(1)
-    if "--from-app" in args:
+    if "--from-app" in args and kept is None:   # --stay: serve() watches stdin
         threading.Thread(target=parent_gone, daemon=True).start()
     try:
         keep_awake()
         segs = transcript.parse_srt(Path(srt).read_text(encoding="utf-8")) if srt else None
         say("=== %s for %s ===" % ("Highlight names" if hl else "Notes", Path(srt).name) if srt else "=== Announcement in %s ===" % lang)
         emit(state="Working", part=0, parts=0)
-        exe, model = get_llama(), get_model()
-        emit(state="Working", part=0, parts=0)
-        server = Server(exe, model)
+        if kept:
+            server = kept[0]
+            say("Summary engine still loaded")
+        else:
+            exe, model = get_llama(), get_model()
+            emit(state="Working", part=0, parts=0)
+            server = Server(exe, model)
+            if kept is not None:
+                kept.append(server)
         if srt and hl:
             from . import marks
             for start, end, title in name_highlights(segs, marks.read_highlights(hl), server.ask):
@@ -541,10 +580,11 @@ def main(argv=None):
         emit(state="Error", detail=str(e))
         return 1
     finally:
-        if server is not None:
+        if server is not None and kept is None:
             server.close()
     return 0
 
 
 if __name__ == "__main__":
+    log.utf8_stdio()
     sys.exit(main())

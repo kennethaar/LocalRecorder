@@ -32,5 +32,16 @@ def default_folder() -> Path:
     return Path.home() / "Meeting Recordings"
 
 
+def tell_launcher() -> None:
+    """The launcher's window (Windows) stays until the app's first window shows, so there is
+    no gap between the two: it waits for the file LOCALRECORDER_READY names. Said once."""
+    p = os.environ.pop("LOCALRECORDER_READY", "")
+    if p:
+        try:
+            open(p, "w").close()
+        except OSError:
+            pass
+
+
 def log_path() -> Path:
     return app_dir() / "localrecorder.log"

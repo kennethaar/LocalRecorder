@@ -166,15 +166,47 @@ def _launcher() -> str:
     return shlex.quote(launcher) if launcher else shlex.join([sys.executable, "-m", "localrecorder"])
 
 
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "LocalRecorder"
+
+
+def windows_launcher() -> Path:
+    """localrecorder.cmd at the top of the app's folder: it brings the libraries up to date first."""
+    return Path(__file__).resolve().parents[2] / "localrecorder.cmd"
+
+
 def autostart_supported() -> bool:
-    return not sys.platform == "win32"   # the Windows Startup shortcut is not built yet
+    return True
 
 
-def autostart_on() -> bool:
+def autostart_on(key: str = RUN_KEY) -> bool:
+    if sys.platform == "win32":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+                winreg.QueryValueEx(k, RUN_NAME)
+            return True
+        except OSError:
+            return False
     return _autostart_file().exists()
 
 
-def set_autostart(on: bool) -> None:
+def set_autostart(on: bool, key: str = RUN_KEY) -> None:
+    """Windows: the user's Run key (no admin) starts the launcher, minimized, at sign-in."""
+    if sys.platform == "win32":
+        import winreg
+        if on:
+            cmd = os.environ.get("COMSPEC", r"C:\Windows\System32\cmd.exe")
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+                winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ,
+                                  '"%s" /d /c start "" /min "%s"' % (cmd, windows_launcher()))
+        else:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
+                    winreg.DeleteValue(k, RUN_NAME)
+            except OSError:
+                pass
+        return
     f = _autostart_file()
     if on:
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -183,4 +215,3 @@ def set_autostart(on: bool) -> None:
                      encoding="utf-8")
     elif f.exists():
         f.unlink()
-

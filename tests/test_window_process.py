@@ -175,3 +175,38 @@ def test_the_engine_lists_the_sound_devices(monkeypatch):
     said = []
     engine.Engine(said.append).handle({"do": "devices"})
     assert said == [{"devices": {"speakers": [["s1", "Speakers"]], "mics": [["m1", "Headset"]]}}]
+
+
+def test_the_launcher_window_waits_until_the_panel_shows(tmp_path):
+    """The launcher's window stays until the app's first window is drawn (2026-12-06): the file
+    it waits for appears only once the panel shows."""
+    ready = tmp_path / "ready"
+    script = textwrap.dedent("""
+        import json, os, sys, time
+        from PySide6.QtWidgets import QApplication
+        qapp = QApplication([])
+        from localrecorder.app import App
+        from localrecorder.settings import Settings
+        Settings.load().save()   # not the first start: no Welcome
+        a = App(qapp)
+        before = os.path.exists(sys.argv[1])
+        end = time.monotonic() + 3
+        while time.monotonic() < end and not os.path.exists(sys.argv[1]):
+            qapp.processEvents(); time.sleep(0.01)
+        print(json.dumps([before, os.path.exists(sys.argv[1]), a.panel.isVisible()]))
+        a.engine.close()
+    """)
+    env = dict(os.environ, LOCALRECORDER_NO_TRAY="1", LOCALRECORDER_READY=str(ready),
+               PYTHONPATH=os.path.join(os.path.dirname(__file__), "..", "src"))
+    r = subprocess.run([sys.executable, "-c", script, str(ready)], capture_output=True, text=True, env=env, timeout=120)
+    assert r.returncode == 0, r.stderr[-3000:]
+    assert json.loads(r.stdout.strip().splitlines()[-1]) == [False, True, True]
+
+
+def test_the_launcher_window_closes_at_once_when_no_window_comes(tmp_path, monkeypatch):
+    """--help, or the app already running: nothing to wait for."""
+    from localrecorder.__main__ import main
+    ready = tmp_path / "ready"
+    monkeypatch.setenv("LOCALRECORDER_READY", str(ready))
+    main(["--help"])
+    assert ready.exists()

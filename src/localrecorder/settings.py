@@ -25,6 +25,7 @@ class Settings:
     y: int = -1
     told_tray: bool = False   # the first close said the app is still in the tray
     notes_format: str = "Email"   # Copy notes: one of notes.FORMATS
+    keep_models: bool = False   # Keep the AI loaded: speech and summary models stay between jobs
 
     @staticmethod
     def path() -> Path:
@@ -51,6 +52,7 @@ class Settings:
         s.speakers_name = sec.get("SpeakersName", "")
         s.only_me = sec.get("OnlyMe", "0") == "1"
         s.detect = sec.get("Detect", "1") == "1"
+        s.keep_models = sec.get("KeepModels", "0") == "1"
         s.model = sec.get("Model", s.model) if sec.get("Model", s.model) in MODELS else MODELS[0]
         try:
             s.x, s.y = int(ui.get("X", -1)), int(ui.get("Y", -1))
@@ -68,7 +70,7 @@ class Settings:
             "Microphone": self.microphone, "MicrophoneName": self.microphone_name,
             "Speakers": self.speakers, "SpeakersName": self.speakers_name,
             "OnlyMe": "1" if self.only_me else "0", "Model": self.model,
-            "Detect": "1" if self.detect else "0",
+            "Detect": "1" if self.detect else "0", "KeepModels": "1" if self.keep_models else "0",
         }
         cp["UI"] = {"X": str(self.x), "Y": str(self.y), "ToldTray": "1" if self.told_tray else "0",
                     "NotesFormat": self.notes_format}

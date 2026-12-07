@@ -46,6 +46,17 @@ def test_recording_window_says_what_it_is_doing():
     assert states.notice_view("Saved", "failed").primary == "Try again"
 
 
+def test_after_the_transcript_the_recording_window_follows_the_summary():
+    """It stays open until the summary is there, so nothing goes quiet in between (2026-12-06)."""
+    v = lambda s: (states.summary_view(s).heading, states.summary_view(s).primary)
+    assert v("waiting") == v("busy") == ("Writing summary", "Open transcript")
+    assert v("ready") == ("Summary ready", "Open summary")
+    assert v("failed") == ("Transcript ready", "Open transcript")
+    assert states.summary_line(0, 0) == "Getting ready..."
+    assert states.summary_line(2, 5) == "Part 2 of 5"
+    assert states.summary_line(0, 0, "Getting the AI model: 1 of 2 GB") == "Getting the AI model: 1 of 2 GB"
+
+
 def test_transcribe_line_shows_time_left_once_it_can():
     assert states.transcribe_line(1, 0, 1) == "Getting ready..."
     assert states.transcribe_line(1, 0, 1, "Downloading the speech model, ...") == "Downloading the speech model, ..."

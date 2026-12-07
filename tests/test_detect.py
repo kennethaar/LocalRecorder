@@ -2,6 +2,8 @@
 app using the microphone (Windows). Dictation, which uses only the microphone, never counts."""
 import sys
 
+import pytest
+
 from localrecorder import detect, states
 
 C920 = {"index": 3020, "name": "alsa_input.usb-C920.analog-stereo", "properties": {"device.class": "sound"}}
@@ -83,6 +85,7 @@ def test_panel_words_for_a_call():
     assert v.hint == "Started again: the last part stopped early"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux only")
 def test_start_with_the_computer_on_linux(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("LOCALRECORDER_LAUNCHER", "/opt/lr/localrecorder")

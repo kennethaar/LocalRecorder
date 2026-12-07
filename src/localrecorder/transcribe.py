@@ -1,6 +1,7 @@
 """The transcriber: writes down a recording on this PC with faster-whisper. Nothing is uploaded.
 
     python -m localrecorder.transcribe <recording> <out.tsv> [--hint TEXT] [--model NAME]
+    python -m localrecorder.transcribe --stay    (jobs on stdin, models kept loaded: serve())
 
 The left channel is what the user heard (Others), the right channel their microphone (Me), so
 no speaker detection is needed. Progress goes to stdout, one JSON object per line:
@@ -374,13 +375,38 @@ def load_model(name, threads):
     return model
 
 
-def main(wav, out, hint="", model_name=None, work_dir=None, threads=None):
-    """model_name: None picks it from the language heard."""
+def _model(kept, name, threads, used):
+    """kept: None loads it for this job alone; a dict (--stay) keeps what was loaded."""
+    used.add((name, threads))
+    if kept is None:
+        return load_model(name, threads)
+    if (name, threads) not in kept:
+        kept[(name, threads)] = load_model(name, threads)
+    else:
+        say("Speech model %s still loaded" % name)
+    return kept[(name, threads)]
+
+
+def main(wav, out, hint="", model_name=None, work_dir=None, threads=None, kept=None):
+    """model_name: None picks it from the language heard. kept: see _model; after the job it
+    holds only the models this job used (at most two: the one that found the language, the one
+    that wrote it down)."""
+    used = set()
+    try:
+        _main(wav, out, hint, model_name, work_dir, threads, kept, used)
+    finally:
+        if kept is not None:
+            for key in [k for k in kept if k not in used]:
+                del kept[key]
+
+
+def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     # The Xet backend writes the model only when it is complete, so its progress cannot be seen
     # and a slow but healthy download would look stuck. Plain HTTP writes as it goes.
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
-    lower_priority()
+    if kept is None:
+        lower_priority()   # --stay: once, in serve()
     work_dir = work_dir or Path(out).parent
     say("=== Transcribing %s ===" % os.path.basename(wav))
     parts = part_paths(wav, work_dir, model_name or "auto")
@@ -409,7 +435,10 @@ def main(wav, out, hint="", model_name=None, work_dir=None, threads=None):
             language = "en"      # Parakeet knows only English, and cannot tell the language
         # The language is found with the fast model; a resumed transcript knows it already.
         loaded = model_name or (model_for(language) if language else FAST_MODEL)
-        model = load_model(loaded, threads)
+        if language is None and not model_name and kept:
+            # A Whisper model still loaded finds the language as well as the fast one.
+            loaded = next((n for n, t in kept if t == threads and n != ENGLISH_MODEL), loaded)
+        model = _model(kept, loaded, threads, used)
         if language is None:
             emit(state="Working", percent=0, step=2, detail="Finding the language")
             sample = language_sample(left, right)
@@ -421,7 +450,7 @@ def main(wav, out, hint="", model_name=None, work_dir=None, threads=None):
         wanted = model_name or model_for(language)
         if wanted != loaded:
             del model
-            model = load_model(wanted, threads)
+            model = _model(kept, wanted, threads, used)
         parakeet = wanted == ENGLISH_MODEL
         pipe = None if parakeet else BatchedInferencePipeline(model)
 
@@ -477,16 +506,20 @@ def main(wav, out, hint="", model_name=None, work_dir=None, threads=None):
     emit(state="Done", percent=100, step=4, detail="Transcript ready", language=language or "")
 
 
-def cli(argv=None):
+def _parser():
     p = argparse.ArgumentParser(prog="localrecorder.transcribe")
     p.add_argument("wav")
     p.add_argument("out")
     p.add_argument("--hint", default="")
     p.add_argument("--model", default=None, help="a speech model; picked from the language when left out")
     p.add_argument("--threads", type=int, default=0)
-    a = p.parse_args(argv)
+    return p
+
+
+def _job(argv, kept=None):
+    a = _parser().parse_args(argv)
     try:
-        main(a.wav, a.out, a.hint, a.model, threads=a.threads or None)
+        main(a.wav, a.out, a.hint, a.model, threads=a.threads or None, kept=kept)
         return 0
     except BaseException as e:
         import traceback
@@ -495,5 +528,25 @@ def cli(argv=None):
         return 1
 
 
+def serve():
+    """--stay (Settings: Keep the AI loaded): one job per line on stdin, its arguments as a JSON
+    list, each ending in Done or Error as usual. The speech models stay loaded between jobs.
+    stdin closing (the app exits, or the setting is turned off) ends it."""
+    lower_priority()
+    kept = {}
+    for line in sys.stdin:
+        if line.strip():
+            _job(json.loads(line), kept)
+    return 0
+
+
+def cli(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv == ["--stay"]:
+        return serve()
+    return _job(argv)
+
+
 if __name__ == "__main__":
+    log.utf8_stdio()
     sys.exit(cli())

@@ -411,4 +411,6 @@ def client():
 
 
 if __name__ == "__main__":
+    from . import log
+    log.utf8_stdio()
     main()

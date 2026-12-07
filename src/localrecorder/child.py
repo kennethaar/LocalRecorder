@@ -35,10 +35,14 @@ def interpreter():
 
 
 def env():
-    """The environment for a helper: Python reads __PYVENV_LAUNCHER__ and takes it out of its own."""
+    """The environment for a helper: Python reads __PYVENV_LAUNCHER__ and takes it out of its own.
+    PYTHONUTF8: the helper reads stdin and writes stdout and stderr as UTF-8, as write() and
+    _read() do. Without it Windows used the code page: "go C:\\Users\\Bjørnar..." arrived as
+    BjÃ¸rnar and every recording failed on that PC (2026-12-07)."""
+    e = dict(os.environ, PYTHONUTF8="1")
     if interpreter() != sys.executable:
-        return dict(os.environ, __PYVENV_LAUNCHER__=sys.executable)
-    return None
+        e["__PYVENV_LAUNCHER__"] = sys.executable
+    return e
 
 
 def python(module, *args):

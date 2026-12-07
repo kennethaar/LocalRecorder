@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.19.1 - 2026-12-07
+
+- Recording: it works on a PC whose user name or recordings folder has æ, ø or å. The helper
+  read the folder's name in the Windows code page (Bjørnar became BjÃ¸rnar), so every recording
+  failed before it started. Nothing was lost.
+
+## 0.19.0 - 2026-12-06
+
+- Version: every window's title bar, the panel's title line and the start window say which
+  version runs.
+- Windows: starts with the computer. The first start turns it on; Settings can turn it off, and
+  Uninstall removes it.
+- Start: the start window stays until the app's window shows, so there is no gap between them.
+- Recording window: it stays open after the transcript, says Writing summary, then Summary ready
+  with Open summary. Before, it closed and nothing showed until the summary was done.
+- Transcript window: Recordings ▾ beside ⋯ lists the newest recordings to switch to, and All
+  recordings... for the rest.
+- Settings: Keep the AI loaded. The next transcript and summary start sooner (a second
+  transcript took 14 s instead of 40 s), but about 6 GB of memory stays in use. Off by default.
+- README: what the app needs in memory, with and without the AI kept loaded.
+
 ## 0.18.2 - 2026-12-06
 
 - Playback: a transcript opened while its recording was being shrunk to M4A plays again. It

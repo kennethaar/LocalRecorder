@@ -95,7 +95,7 @@ class View:
 
 def notice_view(kind: str, tx: str) -> View:
     """The recording window. kind: Saved or Incomplete; tx: "", queued, busy or failed. Once the
-    transcript is ready it closes; Summary ready, a notification, offers the summary."""
+    transcript is ready, summary_view."""
     if tx == "queued":
         return View("Waiting to transcribe", "Cancel")
     if tx == "busy":
@@ -103,6 +103,28 @@ def notice_view(kind: str, tx: str) -> View:
     if tx == "failed":
         return View("Transcription failed", "Try again")
     return View("Recording saved, but incomplete" if kind == "Incomplete" else "Recording saved", "Transcribe")
+
+
+# Settings (2026-12-06): speed or memory. Measured on Windows: the speech model 0.7 to 1.6 GB,
+# the summary's 4 GB; README's "The price of staying local" has the whole table.
+KEEP_AI = ("Keep the AI loaded", "Transcripts and summaries start sooner. Uses about 6 GB more memory.")
+
+
+def summary_view(summary: str) -> View:
+    """The recording window once the transcript is written: it stays until the summary is
+    there (2026-12-06). summary: waiting, busy, ready, or failed (none could be written)."""
+    if summary == "ready":
+        return View("Summary ready", "Open summary")
+    if summary == "failed":
+        return View("Transcript ready", "Open transcript")
+    return View("Writing summary", "Open transcript")
+
+
+def summary_line(part: int, parts: int, download: str = "") -> str:
+    """Under Writing summary: how far it is."""
+    if download:
+        return download
+    return "Part %d of %d" % (max(part, 1), parts) if parts else "Getting ready..."
 
 
 def summary_ready(name: str, clickable: bool) -> str:

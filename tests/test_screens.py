@@ -415,7 +415,7 @@ def test_the_panel_while_recording_has_meters_bookmark_and_stop():
     p, _ = _panel()
     p.set_recording(True)
     texts = _show(p, states.recording_lines("00:23:41", ""))
-    assert [t for t in texts if t] == ["Local Recorder", "00:23:41", "Others", "Me", "Bookmark", "Stop", "⋯"]
+    assert [t for t in texts if t] == ["Local Recorder " + __import__("localrecorder").VERSION, "00:23:41", "Others", "Me", "Bookmark", "Stop", "⋯"]
     p.set_marks(1)
     assert "Bookmark \u00b7 1" in _texts(p)
 
@@ -649,12 +649,14 @@ def test_the_notes_show_progress_until_the_notes_arrive():
     w.close()
 
 
-def test_every_window_is_titled_local_recorder(monkeypatch):
+def test_every_window_is_titled_local_recorder_and_its_version(monkeypatch):
     from PySide6.QtWidgets import QMenu
+    from localrecorder import VERSION
     from localrecorder.windows import Notice, Panel, RecordingsWindow, Welcome
     w, _, _ = _notes_window(NOTES)
     windows = [w, Panel(menu=QMenu()), Notice(), Welcome("Ctrl+Alt+R"), RecordingsWindow("."), _settings(monkeypatch)]
-    assert [x.windowTitle() for x in windows] == ["Local Recorder"] * len(windows)
+    assert [x.windowTitle() for x in windows] == ["Local Recorder " + VERSION] * len(windows)
+    assert windows[1].title_label.text() == "Local Recorder " + VERSION   # the panel draws its own title line
     for x in windows:
         x.close()
 
@@ -763,7 +765,7 @@ def test_with_a_tray_the_panel_has_no_close_button_but_hide():
 
 def test_panel_without_title_bar_shows_the_app_name_above_with_hide_beside_it():
     """Frameless, it had no title (2026-12-05). Panel C: a title line, Hide on it."""
-    from localrecorder.windows import APP_NAME
+    from localrecorder.windows import TITLE as APP_NAME
     app = _app()
     p, _ = _panel()
     p.show_at(100, 100)
@@ -779,7 +781,7 @@ def test_panel_without_title_bar_shows_the_app_name_above_with_hide_beside_it():
 
 
 def test_panel_title_line_has_its_own_shade():
-    from localrecorder.windows import APP_NAME
+    from localrecorder.windows import TITLE as APP_NAME
     from PySide6.QtWidgets import QLabel
     app = _app()
     p, _ = _panel()
@@ -893,7 +895,7 @@ def test_waiting_fors_are_hourglasses_in_the_same_row_that_say_what_and_play_it(
     w.close()
 
 
-def _notice_app(tmp_path, tx="ready"):
+def _notice_app(tmp_path, tx="ready", summary="busy"):
     from types import SimpleNamespace
     from localrecorder.windows import Notice
     _app()
@@ -902,14 +904,35 @@ def _notice_app(tmp_path, tx="ready"):
     opened, told = [], []
     fake = SimpleNamespace(notice=Notice(), notice_wav=str(wav), notice_tx=lambda w: tx, state="Ready",
                            open_player=lambda w, *a, **k: opened.append(str(w)), has_tray=True,
-                           notify=lambda text, warning=False: told.append(text), update_news="", click_wav="")
+                           notify=lambda text, warning=False: told.append(text), update_news="", click_wav="",
+                           summary_of=lambda w: summary, nt_part=2, nt_parts=5, nt_download="")
     return fake, wav, opened, told
 
 
-def test_transcript_ready_closes_the_recording_window_and_opens_nothing(tmp_path):
-    """Mockup C, 2026-12-05: the summary is offered by its notification, nothing opens by itself."""
+def test_the_recording_window_stays_open_while_the_summary_is_written(tmp_path):
+    """No gap between the transcript and the summary (2026-12-06); nothing opens by itself."""
     from localrecorder.app import App
-    fake, wav, opened, _ = _notice_app(tmp_path)
+    fake, wav, opened, _ = _notice_app(tmp_path, summary="busy")
+    fake.notice.show()
+    App.update_notice(fake)
+    assert fake.notice.isVisible() and opened == []
+    assert (fake.notice.heading.text(), fake.notice.button.text()) == ("Writing summary", "Open transcript")
+    assert fake.notice.line.text() == "Part 2 of 5"
+
+
+def test_summary_ready_shows_in_the_recording_window_and_opens_the_summary(tmp_path):
+    from localrecorder.app import App
+    fake, wav, opened, _ = _notice_app(tmp_path, summary="ready")
+    fake.notice.show()
+    App.update_notice(fake)
+    assert (fake.notice.heading.text(), fake.notice.button.text()) == ("Summary ready", "Open summary")
+    App.notice_primary(fake)
+    assert opened == [str(wav)] and not fake.notice.isVisible()
+
+
+def test_without_a_summary_coming_the_recording_window_closes(tmp_path):
+    from localrecorder.app import App
+    fake, wav, opened, _ = _notice_app(tmp_path, summary="")
     fake.notice.show()
     App.update_notice(fake)
     assert not fake.notice.isVisible() and opened == []
@@ -937,3 +960,45 @@ def test_recording_window_is_on_top_only_while_recording():
     assert on_top()
     w.keep_on_top(False)
     assert not on_top()
+
+
+def test_the_summary_window_lists_every_recording_to_switch_to(tmp_path):
+    """Recordings ▾ beside ⋯ (2026-12-06): newest first under their day, this one ticked; a
+    pick switches to it, and All recordings... opens the full list with search."""
+    import datetime
+    from localrecorder import states
+    now = datetime.datetime.now().replace(second=0, microsecond=0)
+    this = tmp_path / "a.wav"
+    other = tmp_path / "b.m4a"
+    listed = [(other, now), (this, now - datetime.timedelta(days=1))]
+    w, _, _ = _notes_window(NOTES, recordings=lambda: listed)
+    w.wav = str(this)
+    picked, everything = [], []
+    w.switch.connect(picked.append)
+    w.all_recordings.connect(lambda: everything.append(1))
+    menu = w.recordings_button.menu()
+    w.fill_recordings()
+    texts = [a.text() for a in menu.actions()]
+    title = lambda p: __import__("localrecorder.naming", fromlist=["x"]).recording_title(p)[0]
+    assert texts == ["Today", "%s  %s" % (title(other), now.strftime("%H:%M")),
+                     "Yesterday", "%s  %s" % (title(this), (now - datetime.timedelta(days=1)).strftime("%H:%M")),
+                     "", "All recordings..."]
+    assert [a.isChecked() for a in menu.actions()] == [False, False, False, True, False, False]
+    menu.actions()[1].trigger()
+    menu.actions()[-1].trigger()
+    assert picked == [str(other)] and everything == [1]
+    w.close()
+
+
+def test_settings_offer_to_keep_the_ai_loaded_and_say_what_it_costs(monkeypatch):
+    """Off by default: the memory is free between jobs. On: the next transcript and summary start
+    sooner (2026-12-06)."""
+    from localrecorder import states
+    from localrecorder.settings import Settings
+    d = _settings(monkeypatch)
+    assert d.keep_models.text() == states.KEEP_AI[0] and not d.keep_models.isChecked()
+    assert any(states.KEEP_AI[1] == t for t in _texts(d))
+    d.keep_models.setChecked(True)
+    d.values().save()
+    assert Settings.load().keep_models
+    d.done(0)

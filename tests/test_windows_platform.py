@@ -205,3 +205,26 @@ settle()
 print(json.dumps(frame(win)))
 """)
     assert min(out) >= 0, out
+
+
+def test_start_with_windows_runs_the_launcher_and_can_be_turned_off():
+    import winreg
+    from localrecorder import detect
+    key = r"Software\LocalRecorderTest\Run"
+    try:
+        assert detect.autostart_supported()
+        detect.set_autostart(True, key=key)
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            command = winreg.QueryValueEx(k, "LocalRecorder")[0]
+        launcher = str(detect.windows_launcher())
+        assert launcher.endswith("localrecorder.cmd") and ('"%s"' % launcher) in command
+        assert detect.autostart_on(key=key)
+        detect.set_autostart(False, key=key)
+        assert not detect.autostart_on(key=key)
+        detect.set_autostart(False, key=key)   # off twice is fine
+    finally:
+        for k in (key, r"Software\LocalRecorderTest"):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, k)
+            except OSError:
+                pass

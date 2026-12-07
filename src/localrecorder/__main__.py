@@ -6,7 +6,17 @@ import sys
 
 
 def main(argv=None):
+    """The launcher's window waits for the app's window: whatever does not start the app
+    tells it at once that there is none to wait for."""
     argv = sys.argv[1:] if argv is None else argv
+    try:
+        return _main(argv)
+    finally:
+        from .paths import tell_launcher
+        tell_launcher()   # the app said it when its window showed: then this does nothing
+
+
+def _main(argv):
     cmd = argv[0] if argv else ""
     from . import instance
     if cmd in ("-h", "--help"):

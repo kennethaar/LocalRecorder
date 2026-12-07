@@ -11,6 +11,17 @@ MAX_BYTES = 1_048_576
 KEEP = 3
 
 
+def utf8_stdio() -> None:
+    """A helper talks to the app in UTF-8 on every OS, as child.py writes and reads, even when
+    started without child.env()'s PYTHONUTF8 (a path with ø, 2026-12-07)."""
+    import sys
+    for s in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def rotate(path: Path, max_bytes: int = MAX_BYTES, keep: int = KEEP) -> None:
     try:
         if path.stat().st_size < max_bytes:

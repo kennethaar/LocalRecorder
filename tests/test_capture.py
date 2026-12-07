@@ -259,3 +259,47 @@ def test_live_devices_record_what_the_speakers_play(tmp_path, monkeypatch, capsy
     left, _ = channels(msgs[-1]["path"])
     assert np.abs(left).max() > 0.05, "the speakers' tone did not reach Others"
     assert abs(dominant(left) - FREQ) < 50
+
+
+def test_a_recording_into_a_folder_with_norwegian_letters_is_saved(tmp_path):
+    """Bjørnar's PC (2026-12-07): the app sent the path in "go" as Bjørnar, the helper read it in
+    the Windows code page as BjÃ¸rnar, and every recording failed. A real helper, started as the
+    app starts it, records into a folder with æ, ø and å."""
+    from PySide6.QtWidgets import QApplication
+    from localrecorder import child
+    app = QApplication.instance() or QApplication([])
+
+    def until(done, timeout=30.0):
+        end = time.monotonic() + timeout
+        while not done() and time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        app.processEvents()
+        return done()
+    folder = tmp_path / "Bjørnar æå"
+    folder.mkdir()
+    out = folder / "2026-12-07 090057 - Call in Teams - 96A54DAD.partial.wav"
+    here = os.path.dirname(os.path.abspath(__file__))
+    script = ("import sys; sys.path.insert(0, %r)\n"
+              "from test_capture import FakeDevice\n"
+              "from localrecorder import capture, devices\n"
+              "mic, spk = FakeDevice('Mic', 300, 0.25), FakeDevice('Speakers', 1000, 0.5)\n"
+              "devices.microphone = lambda device_id='', not_id='': mic\n"
+              "devices.outputs = lambda chosen='': ([spk], '')\n"
+              "devices.loopback = lambda s: s\n"
+              "devices._sc = lambda: None\n"
+              "sys.exit(capture.main(['--ready']))\n") % here
+    c = child.Child()
+    got, ended = [], []
+    c.line.connect(got.append)
+    c.finished.connect(lambda code, err: ended.append((code, err)))
+    c.start([child.interpreter(), "-c", script])
+    c.write(OPEN + "\n")
+    c.write("go %s\n" % out)
+    until(lambda: ended or any('"Recording"' in l for l in got))
+    time.sleep(0.5)
+    c.write("stop\n")
+    assert until(lambda: ended)
+    msgs = [json.loads(l) for l in got]
+    assert msgs and msgs[-1].get("state") == "Saved", (msgs, ended)
+    assert (folder / "2026-12-07 090057 - Call in Teams - 96A54DAD.wav").exists()

@@ -1,7 +1,6 @@
 # Local Recorder
 
-Record your calls on your PC, get a summary with your to-dos, what you wait for and the moments
-you bookmarked. The whole transcript too. All made locally on your PC: no cloud, no account.
+Record your calls on your PC, get a summary with your to-dos, what you wait for and the moments you bookmarked. The whole transcript too. All made locally on your PC: no cloud, no account.
 
 For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discord, and others.
 
@@ -56,7 +55,23 @@ what.
 No admin rights are needed. The first start takes a few minutes while the app gets ready; it
 shows what it is doing. Your first summary takes a bit longer too.
 
-You need Windows 10 or 11, or Linux, and about 5 GB of free disk space.
+You need Windows 10 or 11, or Linux, about 5 GB of free disk space, and 8 GB of memory (16 GB
+if you keep the AI loaded).
+
+### The price of staying local
+
+The AI runs on your PC, so it uses your PC's memory. By default it loads for each transcript
+and summary, and lets go when done. **Settings > Keep the AI loaded** keeps it in memory: the
+next transcript and summary start sooner, but the memory stays in use.
+
+| The app is... | Default | Keep the AI loaded |
+| --- | --- | --- |
+| Waiting, or recording | 0.6 GB | 6 GB |
+| Writing a transcript | 1.5 to 2.5 GB | 6 GB |
+| Writing a summary | 4.5 GB | 6 GB |
+
+Measured on Windows 11 (December 2026). The summary uses the graphics chip, whose memory is
+your PC's memory on most laptops.
 
 ## Private
 

@@ -25,7 +25,10 @@ if /i "%~1"=="toggle" if exist "%ENV%\Scripts\pythonw.exe" goto :run
 rem The first start runs uv in the background through this file, while the slides show.
 if "%~1"=="__sync" goto :sync_child
 
-title Local Recorder
+rem The version in the title bar, from pyproject.toml (version = "X.Y.Z").
+set "VER="
+for /f "usebackq tokens=3" %%v in (`findstr /b /c:"version = " "%APP%\pyproject.toml"`) do set "VER=%%~v"
+title Local Recorder %VER%
 echo Starting Local Recorder...
 echo This window closes by itself.
 
@@ -81,7 +84,20 @@ copy /y "%APP%\uv.lock" "%SYNCED%\uv.lock" >nul
 copy /y "%APP%\pyproject.toml" "%SYNCED%\pyproject.toml" >nul
 :run
 call :find_python
+rem This window stays until the app's window shows (at most 20 s), so there is no gap between
+rem them: the app makes the file LOCALRECORDER_READY names once its window is drawn.
+set "LOCALRECORDER_READY=%TEMP%\localrecorder-ready-%RANDOM%%RANDOM%"
+if exist "%LOCALRECORDER_READY%" del "%LOCALRECORDER_READY%"
 start "" "%PYW%" -m localrecorder %*
+set /a WAITED=0
+:wait_ready
+if exist "%LOCALRECORDER_READY%" goto :app_ready
+if %WAITED% geq 20 exit /b 0
+ping -n 2 127.0.0.1 >nul
+set /a WAITED+=1
+goto :wait_ready
+:app_ready
+del "%LOCALRECORDER_READY%" >nul 2>&1
 exit /b 0
 
 rem The first start takes a few minutes: slides say what the app does meanwhile. One slide

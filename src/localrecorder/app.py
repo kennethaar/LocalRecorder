@@ -17,7 +17,7 @@ from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QSystemTrayIcon
 
 from . import APP_NAME, VERSION, announce, child, detect, engine, instance, log, marks, naming, shortcut, states, transcript, update, wav
-from .paths import app_dir, log_path
+from .paths import app_dir, log_path, tell_launcher
 from .background import Latest
 from .settings import Settings
 from .txqueue import Queue
@@ -87,6 +87,7 @@ class App(QObject):
         self.tx_rename = ""         # a name given with Rename while transcribing; applied when it ends
         self.tx_language = ""       # what the transcriber heard: the note's language is suggested from it
         self.tx_tsv = app_dir() / "transcribe.tsv"
+        self.kept = {}              # Keep the AI loaded: "tx", "ai" -> the helper waiting, loaded
         # Notes (summary, to-dos...): after each transcript, one at a time, in a child process.
         self.nt = None
         self.nt_wav = ""
@@ -179,6 +180,8 @@ class App(QObject):
             QTimer.singleShot(3000, lambda: say("Shortcut %s: %s" % (shortcut.MARK_KEYS, shortcut.register_mark()[1])))
         self.show_state()
         self.show_panel()
+        # The launcher's window closes once this one has been drawn: no gap between them.
+        QTimer.singleShot(300, tell_launcher)
         self.keep_ready()   # started on the launcher: the panel does not wait for it
 
     # ------------------------------------------------------------ first start, settings
@@ -235,6 +238,8 @@ class App(QObject):
             self.s = d.values()
             if detect.autostart_supported() and d.autostart is not None:
                 detect.set_autostart(d.autostart.isChecked())
+            if not self.s.keep_models:
+                self.let_models_go()   # the memory back now, not at the next job
             self.s.save()
             say("Settings saved: folder %s, %s, mic %s, speakers %s" % (
                 self.s.folder, "only me" if self.s.only_me else "me and the others",
@@ -751,10 +756,20 @@ class App(QObject):
         if not wav:
             return
         tx = self.notice_tx(wav)
+        summary = self.summary_of(wav) if tx == "ready" else ""
+        if tx == "ready" and not summary:
+            self.notice.hide()   # no summary comes: nothing left to wait for
+            return
         if tx == "ready":
-            # Done: it closes, and nothing opens by itself. Summary ready, a notification,
-            # offers the summary when it is written (mockup C, 2026-12-05).
-            self.notice.hide()
+            # It stays until the summary is there (2026-12-06), so nothing goes quiet in between.
+            # Nothing opens by itself: its button opens it (mockup C, 2026-12-05).
+            v = states.summary_view(summary)
+            name, when = naming.recording_title(Path(wav))
+            line, percent = "", None
+            if summary in ("waiting", "busy"):
+                line = states.summary_line(self.nt_part, self.nt_parts, self.nt_download) if summary == "busy" else states.summary_line(0, 0)
+                percent = round(100 * self.nt_part / self.nt_parts) if summary == "busy" and self.nt_parts else -1
+            self.notice.show_view(v.heading, name, when, True, v.primary, line, percent)
             return
         kind = "Incomplete" if naming.is_incomplete(Path(wav)) else "Saved"
         v = states.notice_view(kind, tx)
@@ -788,8 +803,11 @@ class App(QObject):
             self.stop_transcriber()
             self.save_queue()   # cancelled: not picked up again after a restart
             QTimer.singleShot(0, self.transcribe_next)
-        elif tx == "ready":   # done the moment it was clicked
+        elif tx == "ready":   # Open transcript, Open summary: this window's work is done
             self.open_player(wav)
+            self.notice.hide()
+            self.notice_wav = ""
+            return
         else:
             self.start_checked(wav)
         self.update_notice()
@@ -807,7 +825,19 @@ class App(QObject):
         to_front(win)
         win.box.setFocus()
 
-    def open_player(self, wav, query="", line=-1):
+    def switch_recording(self, win, wav):
+        """Recordings ▾ in a transcript window: the one picked takes its place. One not yet
+        transcribed opens in the recording window, and this one stays."""
+        if Path(wav).with_suffix("") == Path(win.wav).with_suffix(""):
+            return
+        if self.notice_tx(wav) != "ready":
+            self.open_notice(wav)
+            return
+        at = win.geometry()
+        win.close()
+        self.open_player(wav, at=at)
+
+    def open_player(self, wav, query="", line=-1, at=None):
         """The transcript to read, search and listen to; from Search recordings, at that line
         with the same words marked. Without its .srt (made by another tool), the text file opens
         instead."""
@@ -838,13 +868,21 @@ class App(QObject):
                                write_notes=lambda: self.queue_notes(win.wav), notes_format=self.s.notes_format,
                                save_format=self.keep_format, highlights=marks.read_highlights(wav),
                                save_highlights=lambda items: self.save_highlights(win.wav, items),
-                               name_highlights=lambda: self.queue_naming(win.wav))
+                               name_highlights=lambda: self.queue_naming(win.wav),
+                               recordings=lambda folder=Path(self.s.folder): naming.by_time(folder))
+        win.switch.connect(lambda other: self.switch_recording(win, other))
+        win.all_recordings.connect(self.open_recordings)
+        if at is not None:
+            win.setGeometry(at)   # switched from another: in its place
         win.wav = wav
         self.players[wav] = win
         self.show_notes(wav)
         win.closed.connect(lambda: (self.engine.drop(win.player), QTimer.singleShot(1000, self.shrink_next)))
         win.show()
         to_front(win)   # opened from a notification: in front, not behind what was there
+        if self.notice_wav == wav and self.notice_tx(wav) == "ready":
+            self.notice.hide()   # the recording window waited for this: its work is done
+            self.notice_wav = ""
         if line >= 0:
             win.find_and_play(query, line)
         say("Transcript player opened: %s (%d lines)" % (wav, len(segs)))
@@ -876,6 +914,59 @@ class App(QObject):
             self.start_transcribe(wav)
         self.update_notice()
 
+    def run_helper(self, kind, module, args, on_line, on_done):
+        """A job for the transcriber (kind "tx") or the notes helper ("ai"). With Keep the AI
+        loaded, the helper of that kind left from the last job gets it on stdin, its model still
+        loaded, and is kept again after; otherwise one helper per job, which ends with it.
+        on_line(proc, line) for each line; on_done(proc, code, err) once, when the job ends."""
+        keep = self.s.keep_models
+        proc = self.kept.pop(kind, None)
+        if proc is not None and not (keep and proc.running):
+            proc.close_input()   # the setting was turned off: it ends, and the memory is free
+            proc = None
+        if proc is None:
+            proc = child.Child()
+            stay = ["--stay"] + (["--from-app"] if kind == "ai" else [])
+            proc.start(child.python(module, *(stay if keep else args)))
+        ended = []
+
+        def line(text):
+            if ended:
+                return
+            on_line(proc, text)
+            end = job_end(text) if keep else ""
+            if end:
+                ended.append(1)
+                self.park(kind, proc)
+                on_done(proc, 0 if end == "Done" else 1, "")
+
+        def finished(code, err):
+            if not ended:
+                ended.append(1)
+                on_done(proc, code, err)
+        proc.line.connect(line)
+        proc.finished.connect(finished)
+        if keep:
+            proc.write(json.dumps(args) + "\n")
+        return proc
+
+    def park(self, kind, proc):
+        """A job done with Keep the AI loaded: the helper waits, loaded, for the next one."""
+        proc.line.disconnect()
+        proc.finished.disconnect()
+        if not self.s.keep_models or not proc.running:
+            proc.close_input()
+            return
+        old, self.kept[kind] = self.kept.get(kind), proc
+        if old is not None:
+            old.close_input()
+        proc.finished.connect(lambda *_: self.kept.get(kind) is proc and self.kept.pop(kind))
+
+    def let_models_go(self):
+        """Keep the AI loaded turned off, or the app exits: the waiting helpers end."""
+        for kind in list(self.kept):
+            self.kept.pop(kind).close_input()
+
     def start_transcribe(self, wav):
         hint = naming.recording_title(Path(wav))[0]
         hint = "" if hint == "Recording" else hint
@@ -883,11 +974,10 @@ class App(QObject):
         self.tx_download, self.tx_error, self.tx_started = "", "", time.monotonic()
         self.tx_rename = ""
         say("Transcribe %s" % wav)
-        self.tx = proc = child.Child()
-        proc.line.connect(lambda line: self.transcribe_line(proc, line))
-        proc.finished.connect(lambda code, err: self.transcribe_finished(proc, code, err))
-        proc.start(child.python("localrecorder.transcribe", wav, str(self.tx_tsv), "--hint", hint,
-                                "--threads", str(thread_count(recording=self.state != "Ready"))))
+        self.tx = self.run_helper("tx", "localrecorder.transcribe",
+                                  [wav, str(self.tx_tsv), "--hint", hint,
+                                   "--threads", str(thread_count(recording=self.state != "Ready"))],
+                                  self.transcribe_line, self.transcribe_finished)
         self.save_queue()
         self.show_state()
         self.update_notice()
@@ -961,8 +1051,20 @@ class App(QObject):
             return "waiting"
         return "failed" if wav in self.nt_failed else ""
 
+    def summary_of(self, wav):
+        """For the recording window: waiting, busy, failed, ready, or "" (none coming)."""
+        from . import notes
+        return self.notes_state(wav) or ("ready" if notes.path(wav).exists() else "")
+
+    def notice_follows(self, wav):
+        """The recording window shows wav's summary coming: Summary ready is said there."""
+        return self.notice.isVisible() and self.notice_wav == wav
+
     def show_notes(self, wav):
-        """The open transcript window of wav, told how far its summary is."""
+        """The open transcript window of wav, and the recording window, told how far its
+        summary is."""
+        if self.notice_wav == wav:
+            self.update_notice()
         win = self.players.get(wav)
         if win is not None:
             busy = self.notes_state(wav) == "busy"
@@ -984,12 +1086,12 @@ class App(QObject):
         self.nt_error, self.nt_done = "", False
         self.nt_out.unlink(missing_ok=True)
         say("Summary %s" % wav)
-        self.nt = proc = child.Child()
-        proc.line.connect(lambda line: proc is self.nt and self.notes_line(line))
-        proc.finished.connect(lambda code, err: proc is self.nt and self.notes_finished(code, err))
         lang = announce.wanted()   # a call heard in a language with no note yet: written while the server is up
-        proc.start(child.python("localrecorder.notes", str(naming.transcript_path(Path(wav), "srt")), str(self.nt_out),
-                                "--from-app", *(["--announce", lang] if lang else [])))
+        self.nt = self.run_helper("ai", "localrecorder.notes",
+                                  [str(naming.transcript_path(Path(wav), "srt")), str(self.nt_out),
+                                   "--from-app", *(["--announce", lang] if lang else [])],
+                                  lambda p, line: p is self.nt and self.notes_line(line),
+                                  lambda p, code, err: p is self.nt and self.notes_finished(code, err))
         self.show_notes(wav)
 
     def notes_line(self, line):
@@ -1022,14 +1124,14 @@ class App(QObject):
             say("Summary ready: %s" % notes.path(wav))
             if win is not None:
                 win.set_notes(n)
-            if win is None or not win.isVisible():
+            if (win is None or not win.isVisible()) and not self.notice_follows(wav):
                 self.offer(wav, summary=True)
         except Exception as e:
             if err:
                 say("Notes helper said: " + err[-3000:])
             self.nt_failed[wav] = str(e)
             say("Summary failed: %s" % e)
-            if win is None or not win.isVisible():
+            if (win is None or not win.isVisible()) and not self.notice_follows(wav):
                 self.offer(wav, summary=False)   # no summary: the transcript is ready all the same
         self.show_notes(wav)
         QTimer.singleShot(1000, self.shrink_next)   # it waited for the summary
@@ -1054,10 +1156,9 @@ class App(QObject):
         if d is not None:
             d.writing(lang, True)
         self.an_lang = lang
-        self.an = proc = child.Child()
-        proc.line.connect(lambda line: proc is self.an and self.note_line(line))
-        proc.finished.connect(lambda _code, _err: proc is self.an and self.note_finished())
-        proc.start(child.python("localrecorder.notes", "--announce", lang, "--from-app"))
+        self.an = self.run_helper("ai", "localrecorder.notes", ["--announce", lang, "--from-app"],
+                                  lambda p, line: p is self.an and self.note_line(line),
+                                  lambda p, _code, _err: p is self.an and self.note_finished())
         say("Announcement: writing it in %s" % lang)
 
     def note_line(self, line):
@@ -1087,11 +1188,11 @@ class App(QObject):
     def start_naming(self, wav):
         self.hl_wav = wav
         say("Highlight names %s" % wav)
-        self.hl = proc = child.Child()
-        proc.line.connect(lambda line: proc is self.hl and self.naming_line(line))
-        proc.finished.connect(lambda _code, err: proc is self.hl and self.naming_finished(err))
-        proc.start(child.python("localrecorder.notes", "--highlights", str(marks.highlights_path(wav)),
-                                str(naming.transcript_path(Path(wav), "srt")), "--from-app"))
+        self.hl = self.run_helper("ai", "localrecorder.notes",
+                                  ["--highlights", str(marks.highlights_path(wav)),
+                                   str(naming.transcript_path(Path(wav), "srt")), "--from-app"],
+                                  lambda p, line: p is self.hl and self.naming_line(line),
+                                  lambda p, _code, err: p is self.hl and self.naming_finished(err))
 
     def naming_line(self, line):
         try:
@@ -1271,6 +1372,7 @@ class App(QObject):
     def exit_now(self):
         self.drop_ready_capture()
         self.stop_notes()
+        self.let_models_go()
         for win in list(self.players.values()):
             win.close()     # stops playing
         self.engine.close()   # it ends by itself, indexing or not
@@ -1319,6 +1421,7 @@ class App(QObject):
         if sys.platform == "win32":
             from . import appid
             appid.forget()   # the notifications' name and icon
+            detect.set_autostart(False)   # no longer started at sign-in
         failed = uninstall.trash(p.now)
         if sys.platform == "win32":
             uninstall.start_after_exit(p.later)
@@ -1334,6 +1437,15 @@ class App(QObject):
         self.quit()
         if not self.closing:
             subprocess.Popen(launcher_command(), start_new_session=True)
+
+
+def job_end(line):
+    """Done or Error: a helper's job ended (with Keep the AI loaded the helper goes on)."""
+    try:
+        state = json.loads(line).get("state")
+    except (ValueError, AttributeError):
+        return ""
+    return state if state in ("Done", "Error") else ""
 
 
 def launcher_command():
