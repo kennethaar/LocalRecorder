@@ -5,10 +5,9 @@ things, and how to build it.
 
 ## How it records
 
-One stereo WAV per recording: left is **Others** (what your speakers play, or only the call app),
+One stereo WAV per recording: left is **Others** (what your speakers play),
 right is **Me** (your microphone). Because each side is its own channel, the transcript and the
-to-dos know who said what without guessing between speakers. In a call, only the call app is
-recorded, so music and notification sounds stay out.
+to-dos know who said what without guessing between speakers.
 
 Once transcribed, the WAV becomes an M4A (same name, same sides), about 20 times smaller. The WAV
 goes only after the M4A has been checked.

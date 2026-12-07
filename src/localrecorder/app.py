@@ -298,9 +298,7 @@ class App(QObject):
     def capture_opts(self):
         """Who is recorded, from which devices: sent with "open", so a change in Settings or a
         call starting after the helper loaded needs no new one."""
-        return {"mic": self.s.microphone, "speakers": self.s.speakers, "only_me": self.s.only_me,
-                # Others: only the call app, where it can be singled out
-                "app": "" if self.s.only_me else (self.call.active or "")}
+        return {"mic": self.s.microphone, "speakers": self.s.speakers, "only_me": self.s.only_me}
 
     def keep_ready(self):
         """The capture helper, loaded with the app and again after each recording: loading takes
@@ -408,8 +406,6 @@ class App(QObject):
             self.panel.set_levels(*self.levels)
             return
         st = msg.get("state")
-        if st == "Recording" and not self.s.only_me:
-            self.panel.set_others(states.others_line(msg.get("others", "")))
         if st == "Recording" and self.state == "Starting":
             say("Recording %.1f s after Start" % (time.monotonic() - self.started_at))
             self.state = "Recording"

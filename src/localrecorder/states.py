@@ -155,11 +155,6 @@ def tray_status(busy: bool, step: int, percent: int) -> str:
     return "Transcribing: getting ready..." if step <= 2 else "Transcribing: %d%% done" % percent
 
 
-def others_line(app: str) -> str:
-    """What the panel's Others row says it records: only the call app, or the speakers."""
-    return "%s only" % app if app else "your speakers"
-
-
 def update_message(version: str) -> str:
     return "Version %s is out. Click to get it." % version
 

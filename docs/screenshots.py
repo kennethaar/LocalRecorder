@@ -93,7 +93,6 @@ def main():
     p.set_recording(True)
     p.show_lines(states.recording_lines("23:41", ""))
     p.set_marks(1)
-    p.set_others("Teams only")
     p.set_levels(70, 35)
     settle(app, p)
     save(p, "panel.png")

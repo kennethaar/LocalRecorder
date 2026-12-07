@@ -500,10 +500,6 @@ class Panel(Floating):
             v, self.view = self.view, None
             self.show_lines(v)
 
-    def set_others(self, what):
-        """Others' meter: "your speakers", or "Teams only" when only the call app is recorded."""
-        self.rows["Others"][0].setToolTip(what[:1].upper() + what[1:])
-
     def set_note_tip(self, text):
         """Tell others' tooltip: the notice it copies, in the language suggested."""
         self.note_tip = text

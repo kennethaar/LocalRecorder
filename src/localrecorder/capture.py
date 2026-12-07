@@ -1,21 +1,21 @@
 """The capture helper: records Others (every speaker, or the chosen one) on the left channel and
-Me (the microphone) on the right, into one stereo .partial.wav. In a call (--app), Others is only
-what the call app plays, where that can be done (callaudio.py); else the speakers.
+Me (the microphone) on the right, into one stereo .partial.wav. In a call too, Others is the
+speakers: whatever plays for the meeting is in it (DESIGN.md section 13).
 
 Runs as its own process, so a busy or stuck window never stalls the audio:
 
-    python -m localrecorder.capture <out.partial.wav> [--mic ID] [--speakers ID] [--only-me] [--app NAME]
+    python -m localrecorder.capture <out.partial.wav> [--mic ID] [--speakers ID] [--only-me]
     python -m localrecorder.capture --ready         started with the app: loads, then waits
 
 Started with the app (--ready), it loads and waits, opening nothing. When the panel asks first,
-"open {"mic": ID, "speakers": ID, "only_me": bool, "app": NAME}" opens the devices, and what
+"open {"mic": ID, "speakers": ID, "only_me": bool}" opens the devices, and what
 they hear is thrown away: "go <out.partial.wav>" keeps all from that instant on, so a recording
 starts the moment the user says they agreed. "go" without "open" opens them then. Any other
 line or EOF ends it without writing a file.
 
 It reports one JSON object per line on stdout:
 
-    {"state": "Recording", "detail": "<mic> / <speakers>", "others": "<app>" or ""}
+    {"state": "Recording", "detail": "<mic> / <speakers>"}
     {"levels": [others, me]}                       every 50 ms, 0-100
     {"state": "Saved"|"Incomplete", "path": ..., "note": ..., "full": bool}
     {"state": "Error", "detail": ...}
@@ -38,7 +38,7 @@ import time
 
 import numpy as np
 
-from . import callaudio, devices, log, naming, wav
+from . import devices, log, naming, wav
 
 BLOCK = 480            # 10 ms at 48 kHz: what each device read delivers
 STEP = 4800            # the most frames written at once
@@ -178,7 +178,7 @@ def read_go():
     return line[3:].strip() if line.startswith("go ") else None
 
 
-def run(out, mic_id="", speakers_id="", only_me=False, max_seconds=wav.MAX_SECONDS, app="", wait_go=None):
+def run(out, mic_id="", speakers_id="", only_me=False, max_seconds=wav.MAX_SECONDS, wait_go=None):
     """wait_go: started ahead; opens the devices, then asks it for the path (read_go)."""
     stop = threading.Event()
     why = []      # why it stopped early, when it did
@@ -190,7 +190,7 @@ def run(out, mic_id="", speakers_id="", only_me=False, max_seconds=wav.MAX_SECON
     full = False
     try:
         try:
-            mdev, mic, outs, only_app = _open(mic_id, speakers_id, only_me, app)
+            mdev, mic, outs = _open(mic_id, speakers_id, only_me)
         except Exception as e:
             if wait_go is None:
                 raise
@@ -208,7 +208,7 @@ def run(out, mic_id="", speakers_id="", only_me=False, max_seconds=wav.MAX_SECON
                 raise failed
         writer = wav.Writer(out)
         names = "only me" if only_me else ", ".join(f.name for f in outs if not f.gone)
-        emit(state="Recording", detail="%s / %s" % (mdev.name, names), others=only_app)
+        emit(state="Recording", detail="%s / %s" % (mdev.name, names))
         say("Recording: %s / %s" % (mdev.name, names))
         start = time.monotonic()
         frames = 0
@@ -217,8 +217,6 @@ def run(out, mic_id="", speakers_id="", only_me=False, max_seconds=wav.MAX_SECON
         mic_gone_id = ""
         last_try = 0.0
         logged_gone = set()
-        last_scan = 0.0
-        scans = _Found()
         while not stop.is_set():
             now = time.monotonic() - start
             # The microphone dropped out: Me is silent until another one takes over.
@@ -233,22 +231,14 @@ def run(out, mic_id="", speakers_id="", only_me=False, max_seconds=wav.MAX_SECON
                 d = devices.microphone("", mic_gone_id)
                 if d is not None:
                     mic = Feed("microphone " + d.name, d)
-                    emit(state="Recording", detail="%s / %s" % (d.name, names), others=only_app)
+                    emit(state="Recording", detail="%s / %s" % (d.name, names))
                 elif now - mic_lost_at >= 30:
                     raise RuntimeError("The microphone disconnected.")
             for f in outs:
                 if f.gone and f.name not in logged_gone:
                     logged_gone.add(f.name)
                     say("%s stopped; recording goes on from the others" % f.name)
-            if only_app:
-                # The call app's streams come and go (Linux): new ones join; when it plays
-                # nothing at all, Others is silence, not an error.
-                if now - last_scan >= 2.0:
-                    last_scan = now
-                    _scan(only_app, outs, scans)
-                for d in scans.take():
-                    outs.append(Feed(d.name, d))
-            elif outs and all(f.gone for f in outs):
+            if outs and all(f.gone for f in outs):
                 raise RuntimeError("An audio device disconnected.")
             if writer.seconds >= max_seconds:
                 say("Five hours, the most one file holds: this part ends here")
@@ -287,9 +277,8 @@ def run(out, mic_id="", speakers_id="", only_me=False, max_seconds=wav.MAX_SECON
     return finish(writer, out, why, full)
 
 
-def _open(mic_id, speakers_id, only_me, app):
-    """The microphone and the speakers (or the call app), started: (mic device, mic feed,
-    others' feeds, the call app when Others is only it)."""
+def _open(mic_id, speakers_id, only_me):
+    """The microphone and the speakers, started: (mic device, mic feed, the speakers' feeds)."""
     outs, mic = [], None
     try:
         mdev = devices.microphone(mic_id)
@@ -298,16 +287,9 @@ def _open(mic_id, speakers_id, only_me, app):
         if mic_id and str(mdev.id) != mic_id:
             say("The chosen microphone is not connected, so %s records you" % mdev.name)
         mic = Feed("microphone " + mdev.name, mdev)
-        only_app = ""   # the call app, when Others is only what it plays
         if only_me:
             say("Only me: the speakers are not recorded")
-        elif app:
-            outs = _call_feeds(app)
-            if outs:
-                only_app = app
-            else:
-                say("Cannot record only %s here: recording the speakers" % app)
-        if not only_me and not outs:
+        else:
             spk, note = devices.outputs(speakers_id)
             if note:
                 say(note)
@@ -324,63 +306,11 @@ def _open(mic_id, speakers_id, only_me, app):
             raise RuntimeError("The microphone did not start.")
         if outs and all(f.gone for f in outs):
             raise RuntimeError("The speakers did not start.")
-        return mdev, mic, outs, only_app
+        return mdev, mic, outs
     except Exception:
         for f in ([mic] if mic else []) + outs:   # opened, then another failed
             f.close()
         raise
-
-
-def _call_feeds(app):
-    """Feeds that hear only app, all started; [] when none could start."""
-    feeds = []
-    for d in callaudio.targets(app):
-        try:
-            feeds.append(Feed(d.name, d))
-        except Exception as e:
-            say("Cannot record %s: %r" % (d.name, e))
-    for f in feeds:
-        f.started.wait(5)
-    live = [f for f in feeds if not f.gone]
-    for f in feeds:
-        if f.gone:
-            f.close()
-    if live:
-        say("Others is only %s: %s" % (app, ", ".join(f.name for f in live)))
-    return live
-
-
-class _Found:
-    """Streams found by the background scan, handed to the writing loop."""
-
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.items = []
-        self.busy = False
-
-    def take(self):
-        with self.lock:
-            out, self.items = self.items, []
-        return out
-
-
-def _scan(app, outs, found):
-    """Looks for the app's new streams in the background: pactl must not stall the writing."""
-    if found.busy:
-        return
-    known = {f.device.id for f in outs}
-    found.busy = True
-
-    def look():
-        try:
-            new = callaudio.new_streams(app, known)
-            if new:
-                say("New stream of %s: %s" % (app, ", ".join(d.name for d in new)))
-            with found.lock:
-                found.items.extend(new)
-        finally:
-            found.busy = False
-    threading.Thread(target=look, daemon=True).start()
 
 
 def write_frames(writer, outs, mic, n):
@@ -430,7 +360,6 @@ def main(argv=None):
     p.add_argument("--speakers", default="")
     p.add_argument("--only-me", action="store_true")
     p.add_argument("--max-seconds", type=float, default=wav.MAX_SECONDS)
-    p.add_argument("--app", default="", help="the call app, as call detection names it")
     a = p.parse_args(argv)
     if a.ready:
         # Started with the app: the slow part (numpy, the sound library) is done long before
@@ -443,15 +372,15 @@ def main(argv=None):
         say("Loaded in %.1f s, ready to record" % (time.monotonic() - t))
         line = sys.stdin.readline().strip()
         if line.startswith("go "):
-            return run(line[3:].strip(), a.mic, a.speakers, a.only_me, a.max_seconds, a.app)
+            return run(line[3:].strip(), a.mic, a.speakers, a.only_me, a.max_seconds)
         if not line.startswith("open "):
             return 0
         o = json.loads(line[5:])
         return run("", o.get("mic", ""), o.get("speakers", ""), bool(o.get("only_me")), a.max_seconds,
-                   o.get("app", ""), wait_go=read_go)
+                   wait_go=read_go)
     if not a.out:
         p.error("the recording's path is needed")
-    return run(a.out,a.mic, a.speakers, a.only_me, a.max_seconds, a.app)
+    return run(a.out, a.mic, a.speakers, a.only_me, a.max_seconds)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.2 - 2026-12-07
+
+- Recording: in a call, Others is your speakers again, not only the call app. Windows cannot
+  record Teams' call sound on its own, so a 53-minute Teams call kept only silence on the Others
+  side. Sound you play for the meeting from another app is now recorded too.
+
 ## 0.19.1 - 2026-12-07
 
 - Recording: it works on a PC whose user name or recordings folder has æ, ø or å. The helper

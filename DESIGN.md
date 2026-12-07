@@ -205,22 +205,23 @@ mixing. The recording is never changed, so nothing is lost if the measure is off
 happened while recording cannot be undone; a lower microphone level in the system settings
 prevents it.
 
-### 13. In a call, Others is only the call app (0.7.0)
+### 13. In a call, Others is the speakers (0.7.0, undone in 0.19.2)
 
-Music, YouTube and notification sounds landed in Others and in the transcript. When a call is
-found, `callaudio.py` records only that app; started by hand or where the app cannot be singled
-out, the speakers as before. No setting; the panel says "Teams only" (mockup A, 2026-12-03).
+0.7.0 recorded only the call app in a call (`callaudio.py`: process loopback on Windows,
+`parec --monitor-stream` on Linux), so music and notification sounds stayed out. Undone on
+2026-12-07:
 
-- **Windows:** process loopback through ctypes, no new library. Measured on 2026-12-03: it hears
-  a process and its direct children, not grandchildren, and two captures covering one process
-  both hear it. So every other generation of the app's tree is a target: each sound once, none
-  twice. Teams plays from msedgewebview2.exe two generations below ms-teams.exe. New processes
-  are picked up by a 2-second scan.
-- **Linux:** `parec --monitor-stream` per playback stream of the app. Nothing is rerouted, so
-  the call sounds as before; a null sink with a loopback was the alternative and would add
-  latency to the live call and leave routing behind after a crash. Each parec is one more
-  device feed, paced by the PC clock like any speaker (section 3's concern was stitching
-  separate recordings, not this). **Not yet tested on a Linux machine.**
+- **It did not work in Teams.** A 53-minute Teams call recorded Others as silence. New Teams
+  plays calls from its SlimCore process (`ms-teams.exe --module_name=SlimCore`, owner of Teams'
+  playback session). In a test call the speakers peaked at 0.55 while process loopback of
+  ms-teams.exe, of SlimCore itself and of WebView2's audio service heard nothing.
+- **It left out sound played for the meeting** from another app, such as a shared video.
+- **The maintainer plays nothing else during meetings.** The problem it solved does not happen.
+
+A safety net was tried first (watch the speakers, switch when the app stays silent while they
+play), but it lost the first 20 s of each call and kept a feature that fails in the main call
+app. Only "record the speakers" is left: one way, no process lists, no scan. If "music lands in
+Others" comes back, see TueJon/meetingrec under Similar projects, and test Teams first.
 
 ### 14. A weekly update check, said in Help (0.7.0)
 
