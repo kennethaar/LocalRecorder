@@ -28,6 +28,7 @@ from .windows import Hidden, Notice, Panel, RecordingsWindow, SettingsDialog, Tr
 
 # Windows names the app above each notification (appid.py): a title saying it again is cut.
 NOTE_TITLE = "" if sys.platform == "win32" else APP_NAME
+CRASH_RETRIES = 2   # 8 pieces at once, then 4, then 1 (transcribe.BATCH_SIZES)
 
 
 def say(text):
@@ -85,6 +86,7 @@ class App(QObject):
         self.tx_started = 0.0
         self.tx_error = ""
         self.tx_done = False
+        self.tx_crashes = {}        # recording -> times the transcriber died on it, started again
         self.tx_rename = ""         # a name given with Rename while transcribing; applied when it ends
         self.tx_language = ""       # what the transcriber heard: the note's language is suggested from it
         self.tx_tsv = app_dir() / "transcribe.tsv"
@@ -1024,6 +1026,7 @@ class App(QObject):
         wav = self.tx_wav
         if self.tx_done:
             self.tx_done = False
+            self.tx_crashes.pop(wav, None)
             try:
                 txt = transcript.write(Path(wav), self.tx_tsv)
                 self.tx_state = ""
@@ -1036,6 +1039,15 @@ class App(QObject):
         elif self.tx_state == "Working":
             if err:
                 say("Transcriber said: " + err[-3000:])
+            tries = self.tx_crashes.get(wav, 0)
+            if not self.tx_error and tries < CRASH_RETRIES:
+                # It died without a word: a crash in the speech engine. The next try goes on from
+                # the saved sides with fewer pieces at once (transcribe.sizes_after_crash).
+                self.tx_crashes[wav] = tries + 1
+                say("The transcriber stopped (exit %s); trying again" % code)
+                self.start_transcribe(wav)
+                return
+            self.tx_crashes.pop(wav, None)
             self.tx_state = "Error"
             self.tx_error = self.tx_error or "The transcriber stopped (exit %s). The log has the details." % code
             say("Transcription failed: %s" % self.tx_error)

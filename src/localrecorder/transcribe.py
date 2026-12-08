@@ -365,6 +365,20 @@ def parakeet_side(model, channel, speaker, batch, progress):
     return piece_rows(stretches, speaker)
 
 
+def sizes_after_crash(trying, speaker):
+    """How many pieces at once to try for a side. The speech engine can crash outright (a stack
+    overflow in CTranslate2 with 8 pieces on 14 threads, 2026-12-07), which Python cannot catch:
+    the size being tried is kept in the file trying until the side is done, so a file still there
+    means the last run died with that size, and this one starts with a smaller one."""
+    try:
+        died = int(trying.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return BATCH_SIZES
+    sizes = tuple(s for s in BATCH_SIZES if s < died) or BATCH_SIZES[-1:]
+    say("The last try stopped while writing down %s with %d pieces at once; now %d" % (speaker, died, sizes[0]))
+    return sizes
+
+
 def model_for(language):
     """The speech model for the language heard. Picked here, not asked: the language is known
     after the first seconds anyway."""
@@ -522,7 +536,11 @@ def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
                 emit(state="Working", percent=round(base + share * fraction), step=step, detail=label)
 
             rows = None
-            for k, size in enumerate(BATCH_SIZES):
+            trying = parts[sp].with_suffix(".try")
+            sizes = sizes_after_crash(trying, sp)
+            trying.parent.mkdir(parents=True, exist_ok=True)
+            for k, size in enumerate(sizes):
+                trying.write_text(str(size), encoding="utf-8")
                 try:
                     t = time.time()
                     if parakeet:
@@ -542,9 +560,11 @@ def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
                     say("%s written down in %.0f s (%d lines, batch %d)" % (sp, time.time() - t, len(rows), size))
                     break
                 except Exception as e:
-                    if not out_of_memory(e) or k == len(BATCH_SIZES) - 1:
+                    if not out_of_memory(e) or k == len(sizes) - 1:
+                        trying.unlink(missing_ok=True)   # an error it could tell: no crash to step around
                         raise
-                    say("Out of memory with %d pieces at once (%r); trying again with %d" % (size, e, BATCH_SIZES[k + 1]))
+                    say("Out of memory with %d pieces at once (%r); trying again with %d" % (size, e, sizes[k + 1]))
+            trying.unlink(missing_ok=True)
             rows = before[sp] + shift_rows(rows, skipped[sp])
             write_part(parts[sp], language, rows)
             saved[sp] = read_part(parts[sp])

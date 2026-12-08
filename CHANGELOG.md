@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.4 - 2026-12-07
+
+- Transcripts: a recording the speech engine crashed on is written down after all. On a 53-minute
+  Teams call it crashed every time (exit -1073741571) with 8 pieces of speech at once on 14
+  threads. Now the app starts it again by itself, with 4 pieces and then 1, and only says
+  Transcription failed if that fails too. Nothing new on screen.
+
 ## 0.19.3 - 2026-12-07
 
 - Transcripts: written down while the call goes on (0.18.3, made beside 0.19) is in this version too.
