@@ -143,14 +143,34 @@ exit /b %RC%
 rem The env's own Python, started directly: the env's pythonw.exe is a redirector that starts it
 rem anyway and costs most of a second. __PYVENV_LAUNCHER__ tells it which env it runs in, as the
 rem redirector does; set only now, so uv never sees it. Without pyvenv.cfg's home, the redirector.
+rem The app runs from a copy of it that keeps one path, program\LocalRecorder.exe: Windows
+rem remembers per program file whether a tray icon shows, and uv's Python is a new file after each
+rem update, so the dot hid (2026-12-07). Copied again when Python changes; if that cannot be done
+rem (the copy is running), the base Python starts.
 set "PYW=%ENV%\Scripts\pythonw.exe"
+set "BASE="
 if not exist "%ENV%\pyvenv.cfg" exit /b 0
 for /f "usebackq tokens=1,* delims== " %%a in ("%ENV%\pyvenv.cfg") do (
-  if /i "%%a"=="home" if exist "%%b\pythonw.exe" (
-    set "PYW=%%b\pythonw.exe"
-    set "__PYVENV_LAUNCHER__=%ENV%\Scripts\pythonw.exe"
-  )
+  if /i "%%a"=="home" if exist "%%b\pythonw.exe" set "BASE=%%b"
 )
+if not defined BASE exit /b 0
+set "PYW=%BASE%\pythonw.exe"
+set "__PYVENV_LAUNCHER__=%ENV%\Scripts\pythonw.exe"
+set "PROG=%DATA%\program"
+set "STALE="
+call :differs "%BASE%\pythonw.exe" "%PROG%\LocalRecorder.exe"
+for %%f in ("%BASE%\*.dll") do call :differs "%%~f" "%PROG%\%%~nxf"
+if not defined STALE goto :program_ready
+if not exist "%PROG%" mkdir "%PROG%"
+copy /y "%BASE%\pythonw.exe" "%PROG%\LocalRecorder.exe" >nul 2>&1 || exit /b 0
+for %%f in ("%BASE%\*.dll") do copy /y "%%~f" "%PROG%\" >nul 2>&1 || exit /b 0
+:program_ready
+set "PYW=%PROG%\LocalRecorder.exe"
+exit /b 0
+
+rem Copies keep their date, so the same size and date means the same file, without reading it.
+:differs
+if not exist "%~2" (set "STALE=1") else if not "%~z1 %~t1"=="%~z2 %~t2" set "STALE=1"
 exit /b 0
 
 :sync_child

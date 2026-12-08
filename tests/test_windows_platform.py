@@ -1,4 +1,5 @@
 """Windows-only behaviour of the transcriber."""
+import os
 import subprocess
 import sys
 
@@ -228,3 +229,78 @@ def test_start_with_windows_runs_the_launcher_and_can_be_turned_off():
                 winreg.DeleteKey(winreg.HKEY_CURRENT_USER, k)
             except OSError:
                 pass
+
+
+_STUB_APP = """
+import ctypes, json, os, pathlib, sys
+b = ctypes.create_unicode_buffer(1024)
+ctypes.windll.kernel32.GetModuleFileNameW(None, b, 1024)
+home = pathlib.Path(os.environ["LOCALRECORDER_HOME"])
+(home / "started.json").write_text(json.dumps({"program": b.value, "env": sys.prefix}))
+pathlib.Path(os.environ["LOCALRECORDER_READY"]).touch()
+"""
+
+
+def _launch(data):
+    """Starts the app with localrecorder.cmd, as the user does, in a data folder whose env is
+    already synced; its app only says which program file it runs from and in which env."""
+    import json
+    import shutil
+    from pathlib import Path
+    repo = Path(__file__).resolve().parents[1]
+    env = data / "env"
+    if not env.exists():
+        dev = Path(sys.prefix)
+        (env / "Scripts").mkdir(parents=True)
+        shutil.copy(dev / "pyvenv.cfg", env)
+        shutil.copy(dev / "Scripts" / "pythonw.exe", env / "Scripts")
+        (env / "synced").mkdir()
+        for f in ("uv.lock", "pyproject.toml"):
+            shutil.copy(repo / f, env / "synced")
+        app = env / "Lib" / "site-packages" / "localrecorder"
+        app.mkdir(parents=True)
+        (app / "__init__.py").write_text("")
+        (app / "__main__.py").write_text(_STUB_APP)
+    (data / "started.json").unlink(missing_ok=True)
+    run_env = dict(os.environ, LOCALRECORDER_HOME=str(data))
+    subprocess.run(["cmd", "/d", "/c", str(repo / "localrecorder.cmd")], env=run_env, capture_output=True, timeout=60)
+    return json.loads((data / "started.json").read_text())
+
+
+def test_the_app_starts_from_one_program_file_windows_can_remember(tmp_path):
+    """Windows remembers per program file whether a tray icon shows or hides under ^. The app ran
+    from uv's Python, a new file to Windows after each Python update, and the dot was nowhere to
+    be seen (2026-12-07). It runs from LocalRecorder.exe in the app's folder, in its env."""
+    for _ in range(2):
+        got = _launch(tmp_path)
+        assert os.path.normcase(got["program"]) == os.path.normcase(str(tmp_path / "program" / "LocalRecorder.exe"))
+        assert os.path.normcase(got["env"]) == os.path.normcase(str(tmp_path / "env"))
+
+
+def test_after_a_python_update_the_app_starts_from_the_same_file(tmp_path):
+    import time
+    _launch(tmp_path)
+    end = time.monotonic() + 20   # the app from the first start may still be exiting
+    for f in ("LocalRecorder.exe", "python312.dll"):
+        while True:
+            try:
+                (tmp_path / "program" / f).write_bytes(b"the Python before the update")
+                break
+            except PermissionError:
+                if time.monotonic() > end:
+                    raise
+                time.sleep(0.2)
+    got = _launch(tmp_path)
+    assert os.path.normcase(got["program"]) == os.path.normcase(str(tmp_path / "program" / "LocalRecorder.exe"))
+
+
+def test_helpers_of_the_app_started_from_its_program_file_are_one_process(tmp_path):
+    """The program file has no Python beside it: a helper must not fall back to the env's
+    redirector, which starts Python as a second process (0.18.1)."""
+    _launch(tmp_path)
+    out = subprocess.run([str(tmp_path / "program" / "LocalRecorder.exe"), "-c",
+                          "import sys; from localrecorder import child; print(child.interpreter()); print(sys.base_prefix)"],
+                         env=dict(os.environ, __PYVENV_LAUNCHER__=str(sys.prefix) + r"\Scripts\pythonw.exe"),
+                         capture_output=True, text=True, timeout=60)
+    interpreter, base = out.stdout.split("\n")[:2]
+    assert os.path.normcase(interpreter) == os.path.normcase(os.path.join(base, "pythonw.exe")), out.stderr

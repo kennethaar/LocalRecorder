@@ -575,6 +575,26 @@ Left: the hint (the recording's name) does not steer the Whisper lines written d
 Parakeet takes no hint anyway. Windows is not measured; the log says, per side, how many lines
 and seconds were written down live and how long the rest took after Stop.
 
+### 28. The app runs from one program file that keeps its path (0.19.5)
+
+On 2026-12-07 the maintainer could not find the tray dot. Windows 11 keeps, per program file
+(`HKCU\Control Panel\NotifyIconSettings`, by the resolved path), whether its tray icon shows on
+the taskbar or under ^. The app ran from uv's base pythonw.exe (section 25), whose resolved path
+names the Python patch version (`cpython-3.12.16-...`): to Windows each Python update is a new
+program, hidden under ^ (among 35 icons on that PC), and the user's choice is lost.
+
+- **The launcher copies the base pythonw.exe to `program\LocalRecorder.exe`** in the app's folder,
+  with the DLLs beside it (python312.dll, python3.dll for PySide6, the VC runtime), and starts the
+  app from it with `__PYVENV_LAUNCHER__` as before; Python finds its library through pyvenv.cfg's
+  home. The same size and date as the base files means unchanged (copy keeps the date), so a
+  start reads nothing (comparing the bytes took 0.3 s). If the copy cannot be made (it is
+  running), the base Python starts, as before.
+- **Helpers still start the base Python**, found from `sys.base_prefix`: there is none beside the
+  copy, and the env's redirector would bring back two processes per helper.
+- Uninstall moves the app's folder, so the copy goes with it.
+- Not done: showing the icon on the taskbar ourselves (writing `IsPromoted`). The maintainer's
+  choice: the user decides once, and Windows keeps it.
+
 ## Similar projects (researched 2026-12-02)
 
 | Project | Platforms | Capture | Speech | Take-away |

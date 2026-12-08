@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.5 - 2026-12-08
+
+- Tray: once you choose to show the red dot on the taskbar, Windows keeps it there. Windows
+  remembers that choice per program, and the app ran from uv's Python, a new program to Windows
+  after each Python update, so the dot went back under ^ among the hidden icons. The app now
+  runs from one program that keeps its place, LocalRecorder.exe in the app's folder.
+
 ## 0.19.4 - 2026-12-07
 
 - Transcripts: a recording the speech engine crashed on is written down after all. On a 53-minute
