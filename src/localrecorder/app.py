@@ -23,7 +23,7 @@ from .settings import Settings
 from .txqueue import Queue
 from .watchdog import Watchdog
 from .transcribe import thread_count
-from .windows import Hidden, Notice, Panel, RecordingsWindow, SettingsDialog, TranscriptWindow, Welcome, to_front
+from .windows import TITLE, Hidden, Notice, Panel, RecordingsWindow, SettingsDialog, TranscriptWindow, Welcome, to_front
 
 
 # Windows names the app above each notification (appid.py): a title saying it again is cut.
@@ -1373,7 +1373,7 @@ class App(QObject):
                 self.panel.hide()
 
     def help(self):
-        QMessageBox.about(None, APP_NAME, states.help_html(VERSION, self.keys()))
+        QMessageBox.about(None, TITLE, states.help_html(VERSION, self.keys()))
 
     def command(self, cmd):
         say("Command: %s" % cmd)
@@ -1453,7 +1453,7 @@ class App(QObject):
             failed += uninstall.trash(p.later)   # a file in use can be moved here; no log after this
         left = failed + p.kept
         if left:
-            QMessageBox.information(None, APP_NAME, states.uninstall_left(states.TRASH, [str(x) for x in left]))
+            QMessageBox.information(None, TITLE, states.uninstall_left(states.TRASH, [str(x) for x in left]))
         os._exit(0)   # the settings folder is gone: nothing may write it again
 
     def restart(self):
@@ -1514,6 +1514,14 @@ def tray_icon(kind, percent=-1):
     return QIcon(pm)
 
 
+def name_app(qapp):
+    qapp.setApplicationName("localrecorder")
+    # Qt adds " - <display name>" to every title bar unless the title ends with it, so the
+    # display name is the whole title: "Local Recorder 0.19.8", not "... - Local Recorder".
+    qapp.setApplicationDisplayName(TITLE)
+    qapp.setDesktopFileName("localrecorder")
+
+
 def run(start_recording=False):
     # On Wayland an app may not keep a window on top, place it, or keep it from taking focus.
     # The panel needs all three, so on Linux the app runs through XWayland unless told otherwise.
@@ -1522,9 +1530,7 @@ def run(start_recording=False):
     from . import appid
     appid.claim()   # notifications say Local Recorder, not Python
     qapp = QApplication(sys.argv[:1])
-    qapp.setApplicationName("localrecorder")
-    qapp.setApplicationDisplayName(APP_NAME)
-    qapp.setDesktopFileName("localrecorder")
+    name_app(qapp)
     qapp.setQuitOnLastWindowClosed(False)
     qapp.setWindowIcon(tray_icon("recording"))
     if sys.platform == "win32":

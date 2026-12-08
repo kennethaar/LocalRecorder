@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.8 - 2026-12-08
+
+- Title bar: says Local Recorder once, with its version, not "Local Recorder 0.19.8 - Local
+  Recorder". The About box did the same.
+
 ## 0.19.7 - 2026-12-08
 
 - Record: one click records a call. The panel says "Say you're recording"; ⧉ beside it copies

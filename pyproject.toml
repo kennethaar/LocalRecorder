@@ -1,6 +1,6 @@
 [project]
 name = "localrecorder"
-version = "0.19.7"
+version = "0.19.8"
 description = "Record your calls and get a transcript. Your calls never leave your PC."
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
