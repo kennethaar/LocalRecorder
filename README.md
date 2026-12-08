@@ -6,8 +6,8 @@ For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discor
 
 ## How to use
 
-1. Confirm you have informed the others you are recording. Join a call and a small panel asks:
-   click **Tell others**, and paste the notice in the meeting chat.
+1. Join a call and a small panel asks you to say you're recording. Say it out loud, or click
+   **⧉** to copy the notice and paste it in the meeting chat.
 
    <img src="docs/ask.png" width="268" alt="The panel asks: Tell others">
 
@@ -26,7 +26,7 @@ For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discor
 
    <img src="docs/summary.png" width="1120" alt="The summary of a call beside its transcript">
 
-Not in a call app? Click **Tell others** on the panel, or press **Ctrl+Alt+R**.
+Not in a call app? Click **Record** on the panel, or press **Ctrl+Alt+R**.
 
 - **Copy as email** copies the summary and to-dos, ready to send. Its arrow can copy for
   GroupToDo, Logseq or Obsidian instead.

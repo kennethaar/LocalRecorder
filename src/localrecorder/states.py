@@ -19,26 +19,25 @@ class Lines:
     second: str = ""
     bookmark: bool = False
     cancel: bool = False
+    copy: bool = False     # ⧉ by the hint: copies the notice
 
 
-# Before every recording (B, 2026-12-05): nothing records until the others agreed.
-TELL_OTHERS = "Tell others"
-PASTE_IT = "Paste it in the chat."
+# Before every recording: nothing records until the others agreed. One click (C, 2026-12-08):
+# say it out loud, or copy the notice with ⧉ and paste it; then They agreed: Record.
+SAY_IT = "Say you're recording"
+COPY_TIP = "Copy the notice"
 AGREED = "They agreed: Record"
 
 
-def ask_lines(step: int, app: str = "") -> Lines:
-    """step 1: Tell others (copies the notice); step 2: They agreed: Record. app: the call's app,
-    when a call started; "" when Record was clicked."""
+def ask_lines(app: str = "") -> Lines:
+    """app: the call's app, when a call started; "" when Record was clicked."""
     status = "Call in %s" % app if app else "Not recording"
-    if step == 1:
-        return Lines(status, "", TELL_OTHERS, cancel=True)
-    return Lines(status, PASTE_IT, AGREED, cancel=True)
+    return Lines(status, SAY_IT, AGREED, cancel=True, copy=True)
 
 
 def panel_lines(state: str) -> Lines:
-    if state == "Ready":   # two clicks record: Tell others, then They agreed: Record (A, 2026-12-05)
-        return Lines("Not recording", "", TELL_OTHERS)
+    if state == "Ready":   # Record asks; They agreed: Record records
+        return Lines("Not recording", "", "Record")
     if state == "Starting":
         return Lines("Loading the recorder...", "", "Stop")   # 3 to 13 s on some PCs: say why
     if state == "Saving":
@@ -327,7 +326,7 @@ def help_html(version: str, shortcut: str) -> str:
     mark = " (%s)" % "Ctrl+Alt+M" if shortcut else ""
     # Each thing once (Krug, 2026-12-05): why asking first matters is on the slides; Copy notice
     # is in the menu and says what it does.
-    rows = (("Record", "Join a call: <b>Tell others</b>, then <b>They agreed: Record</b>." + record),
+    rows = (("Record", "Join a call, say you're recording, then <b>They agreed: Record</b>." + record),
             ("Read", "Click <b>Summary ready</b> when it shows. Click a line to hear it."),
             ("Find", "<b>Bookmark</b>%s keeps a moment. <b>Recordings</b> finds words in every call." % mark))
     return ("<b>Local Recorder %s</b><p><b>%s.</b><br>%s</p><table cellspacing='4'>%s</table>"

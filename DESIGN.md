@@ -595,6 +595,47 @@ program, hidden under ^ (among 35 icons on that PC), and the user's choice is lo
 - Not done: showing the icon on the taskbar ourselves (writing `IsPromoted`). The maintainer's
   choice: the user decides once, and Windows keeps it.
 
+### 29. On Windows the first start opens a page, not slides in the console (0.19.6)
+
+The Windows launcher redrew the console each second (`cls`) to show the slides while uv got
+Python and the libraries, and it blinked (issue 5, 2026-12-07).
+
+- **`docs/welcome.html`**, opened in the browser: three short animations, one per slide but
+  the first, named as the slide, drawn from parts of the app (the panel, the summary, search)
+  with a pointer that clicks and a few words in bubbles. A slideshow of the README's
+  screenshots came first; the maintainer found it too much to read (2026-12-08) and asked for
+  GroupToDo's What's new animations, whose player (newsStage, newsPlay, newsSteps) is copied
+  in, cut down. The first slide, the why, made no sense before anything was shown: the summary
+  scene shows the to-dos and waiting-fors instead.
+- **The flow**: the first screen has one button, Play. Next, big and blue with the next one's
+  name, shows once a scene has played to its end, and plays the next at once. After a round
+  the last frame fades and Play comes back in its place, grey, as Play again. (A blue Play
+  again beside Next told the user to replay, not to go on.) Bookmark shows no shortcut key.
+  The last ends in Done, which asks "See it all again?": From the start, or No, thanks, which
+  closes the tab where the browser allows it. Static, because no Python is there yet to build
+  it; firststart.txt stays the source for Help and the Linux launcher, and a test checks the
+  animations carry its titles.
+- **When**: the first start of each version, kept in `welcome.seen`. So a new user sees it, and
+  so does everyone once after an update (the maintainer's choice). The `toggle` shortcut never opens it.
+- **Its address** (a `file:///` link, spaces as %20) is printed on every start, to see it again.
+- **The console** shows one line, rewritten in place with a carriage return (from `copy /z` of
+  cmd.exe: on the app's own file it fails in OneDrive): spinner, step, minutes.
+- Not done: Linux keeps its slides in the terminal (Windows only for now).
+
+### 30. One click records a call (0.19.7)
+
+Two clicks (Tell others, then They agreed: Record, section 22) were one more than a call needs:
+the user tells the others out loud as often as in the chat. The maintainer asked (2026-12-08)
+for one click and a copy button. Of three mockups (Copy as a second button; the notice on a
+second row; a ⧉ icon by the words) C was picked, with the words "Say you're recording":
+
+    ○ Call in Teams   Say you're recording ⧉   [They agreed: Record]  ×
+
+- **The words are the instruction, the button is the yes.** ⧉ copies the notice (its tooltip
+  shows it); saying it out loud needs no click. × (or Hide) still says no.
+- **Record when not in a call** asks the same way, so the idle button is Record again: Record,
+  then They agreed: Record. The shortcut does the same. Still two clicks by hand, as before.
+
 ## Similar projects (researched 2026-12-02)
 
 | Project | Platforms | Capture | Speech | Take-away |

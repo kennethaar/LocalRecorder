@@ -76,7 +76,7 @@ def test_a_call_must_be_seen_twice_to_start_and_gone_twice_to_end():
 
 def test_panel_words_for_a_call():
     """A call asks first; once recording, the status line takes the meters' place."""
-    assert states.ask_lines(1, "Chrome").status == "Call in Chrome"
+    assert states.ask_lines("Chrome").status == "Call in Chrome"
     v = states.recording_lines("00:42:10", "Ending", ends_in=58)
     assert (v.hint, v.primary, v.second, v.bookmark) == ("The call ended. Stops in 0:58", "Stop now", "Keep going", False)
     v = states.recording_lines("00:42:10", "Ended")

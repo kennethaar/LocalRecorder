@@ -359,6 +359,7 @@ class Panel(Floating):
     action = Signal()
     other = Signal()
     cancel = Signal()
+    copy = Signal()   # ⧉ while asking: copy the notice
     mark = Signal()
 
     def __init__(self, menu=None, in_taskbar=False):
@@ -402,7 +403,13 @@ class Panel(Floating):
         self.bookmark.clicked.connect(self.mark.emit)
         self.second = QPushButton("")
         self.second.clicked.connect(self.other.emit)
-        self.button = QPushButton(_states().TELL_OTHERS)
+        self.copy_button = QToolButton()
+        self.copy_button.setText("Copy")
+        self.copy_button.setIcon(_icon("copy"))
+        self.copy_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.copy_button.setAutoRaise(True)
+        self.copy_button.clicked.connect(self.copy.emit)
+        self.button = QPushButton("Record")
         self.button.setDefault(True)
         self.button.clicked.connect(self.action.emit)
         self.no = QToolButton()
@@ -422,7 +429,7 @@ class Panel(Floating):
         self.hide_button.setAutoRaise(True)
         self.hide_button.setToolTip(_states().HIDE_TIP)
         self.hide_button.clicked.connect(self.close)
-        for w in (self.dot, self.status, self.hint, self.meters):
+        for w in (self.dot, self.status, self.hint, self.copy_button, self.meters):
             row.addWidget(w)
         row.addStretch(1)
         row.addSpacing(12)
@@ -464,13 +471,13 @@ class Panel(Floating):
         self.status.setStyleSheet("font-weight: 600;" if self.on else QUIET)
         self.hint.setText(v.hint)
         self.hint.setVisible(bool(v.hint))
+        self.copy_button.setVisible(v.copy)
         self.meters.setVisible(self.on and not v.hint)
         self.bookmark.setVisible(self.on and v.bookmark)
         self.second.setText(v.second)
         self.second.setVisible(bool(v.second))
         self.button.setText(v.primary)
-        self.button.setIcon(_icon("copy" if v.primary == _states().TELL_OTHERS else
-                                  "record" if v.primary.endswith("Record") else "stop"))
+        self.button.setIcon(_icon("record" if v.primary.endswith("Record") else "stop"))
         self.no.setVisible(v.cancel)
         self.hide_button.setVisible(self.frameless and not self.on)   # never hidden while recording
         self.keep_on_top(self.on or v.cancel)   # idle, other windows may cover it
@@ -501,7 +508,7 @@ class Panel(Floating):
             self.show_lines(v)
 
     def set_note_tip(self, text):
-        """Tell others' tooltip: the notice it copies, in the language suggested."""
+        """⧉'s tooltip: the notice it copies, in the language suggested."""
         self.note_tip = text
         self._tips()
 
@@ -517,8 +524,9 @@ class Panel(Floating):
             self._tips()
 
     def _tips(self):
-        asking = self.view is not None and self.view.primary == _states().TELL_OTHERS and self.view.cancel   # a call asks
-        self.button.setToolTip(getattr(self, "note_tip", "") if asking else self.keys[0])
+        note = getattr(self, "note_tip", "")
+        self.copy_button.setToolTip(_states().COPY_TIP + (":\n" + note if note else ""))
+        self.button.setToolTip(self.keys[0])
         self.bookmark.setToolTip(self.keys[1])
 
     def set_levels(self, others, me):

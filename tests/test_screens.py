@@ -402,12 +402,12 @@ def _show(p, v):
     return [t for t in _texts(p) if t]
 
 
-def test_the_panel_offers_tell_others_when_not_recording():
+def test_the_panel_offers_record_when_not_recording():
     from localrecorder import states
     p, _ = _panel()
     texts = _show(p, states.panel_lines("Ready"))
-    assert "Not recording" in texts and "Tell others" in texts
-    assert not any(t in texts for t in ("Stop", "Bookmark", "Record", "×"))
+    assert "Not recording" in texts and "Record" in texts
+    assert not any(t in texts for t in ("Stop", "Bookmark", "×", "Say you're recording"))
 
 
 def test_the_panel_while_recording_has_meters_bookmark_and_stop():
@@ -420,18 +420,23 @@ def test_the_panel_while_recording_has_meters_bookmark_and_stop():
     assert "Bookmark \u00b7 1" in _texts(p)
 
 
-def test_before_recording_the_panel_asks_to_tell_others_with_an_x():
+def test_before_recording_the_panel_asks_once_with_copy_and_an_x():
     from localrecorder import states
     p, _ = _panel()
-    texts = _show(p, states.ask_lines(1, "Teams"))
-    assert "Call in Teams" in texts and "Tell others" in texts and "×" in texts
+    p.set_note_tip("We record this call.")
+    texts = _show(p, states.ask_lines("Teams"))
+    assert "Call in Teams" in texts and "Say you're recording" in texts and "They agreed: Record" in texts and "×" in texts
     assert not any(t in texts for t in ("Others", "Me", "Stop", "Record")) and not any(t.startswith("Bookmark") for t in texts)
-    texts = _show(p, states.ask_lines(2, "Teams"))
-    assert "Paste it in the chat." in texts and "They agreed: Record" in texts and "×" in texts
-    no = []
+    copy = p.copy_button
+    assert copy.isVisibleTo(p) and copy.toolTip() == "Copy the notice:\nWe record this call."
+    copied, no = [], []
+    p.copy.connect(lambda: copied.append(1))
     p.cancel.connect(lambda: no.append(1))
+    copy.click()
     _button(p, "×").click()
-    assert no == [1]
+    assert copied == [1] and no == [1]
+    _show(p, states.panel_lines("Ready"))
+    assert not copy.isVisibleTo(p)
 
 
 def test_a_recording_has_no_banner_and_no_x():
@@ -440,7 +445,7 @@ def test_a_recording_has_no_banner_and_no_x():
     p, _ = _panel()
     p.set_recording(True)
     texts = _show(p, states.recording_lines("00:00:05", ""))
-    assert "×" not in texts and "Copy notice" not in texts and not any("Tell others" in t for t in texts)
+    assert "×" not in texts and "Copy notice" not in texts and "Say you're recording" not in texts
 
 
 def _asker():
@@ -448,7 +453,7 @@ def _asker():
     from types import SimpleNamespace
     from localrecorder.app import App
     started, copied = [], []
-    f = SimpleNamespace(state="Ready", ask_step=0, ask_app="", for_call=False)
+    f = SimpleNamespace(state="Ready", ask_app="", for_call=False)
     f.start = lambda title="": (started.append(title), setattr(f, "state", "Starting"))
     f.tell_others = lambda: copied.append(1)
     f.show_state = f.show_panel = f.stop = f.ready_capture = f.drop_ready_capture = f.keep_ready = lambda: None
@@ -457,27 +462,25 @@ def _asker():
     return f, started, copied
 
 
-def test_two_clicks_record_tell_others_then_they_agreed():
+def test_record_asks_then_they_agreed_records():
     f, started, copied = _asker()
-    f.toggle()                       # Tell others, or Ctrl+Alt+R
-    assert f.state == "Asking" and copied == [1] and started == []
+    f.toggle()                       # Record, or Ctrl+Alt+R: asks
+    assert f.state == "Asking" and started == [] and copied == []
     f.toggle()                       # They agreed: Record
     assert started == [""] and f.state == "Starting"
 
 
-def test_a_call_asks_first_and_its_recording_is_for_the_call():
-    f, started, _ = _asker()
+def test_a_call_records_with_one_click():
+    f, started, copied = _asker()
     f.ask("Teams")
     assert started == []
-    f.ask_next()
-    f.ask_next()
-    assert started == ["Call in Teams"] and f.for_call
+    f.ask_next()                     # They agreed: Record
+    assert started == ["Call in Teams"] and f.for_call and copied == []
 
 
 def test_the_x_records_nothing():
     f, started, _ = _asker()
     f.ask("Teams")
-    f.ask_next()
     f.cancel_ask()
     assert f.state == "Ready" and started == []
 
@@ -531,7 +534,7 @@ def test_the_shortcuts_are_tooltips_on_their_buttons():
     p, _ = _panel()
     p.set_keys("Ctrl+Alt+R", "Ctrl+Alt+M")
     _show(p, states.panel_lines("Ready"))
-    assert _button(p, "Tell others").toolTip() == "Ctrl+Alt+R"
+    assert _button(p, "Record").toolTip() == "Ctrl+Alt+R"
     p.set_recording(True)
     _show(p, states.recording_lines("00:01:00", ""))
     assert _button(p, "Stop").toolTip() == "Ctrl+Alt+R"
@@ -803,7 +806,7 @@ def test_panel_stays_on_top_only_while_asking_or_recording():
     p, _ = _panel()
     p.show_lines(states.panel_lines("Ready"))
     assert not on_top(p)
-    p.show_lines(states.ask_lines(1, "Teams"))
+    p.show_lines(states.ask_lines("Teams"))
     assert on_top(p)
     p.show_lines(states.panel_lines("Ready"))
     assert not on_top(p)

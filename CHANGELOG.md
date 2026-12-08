@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.19.7 - 2026-12-08
+
+- Record: one click records a call. The panel says "Say you're recording"; ⧉ beside it copies
+  the notice to paste in the chat, and They agreed: Record starts. Not in a call, the panel's
+  button is Record, which asks the same way.
+
+## 0.19.6 - 2026-12-08
+
+- First start on Windows: three short animations in your browser show how to use the app, as
+  GroupToDo shows what is new: Play, then Next. They replace the slides in the window, which blinked. It opens once per new version, and the window shows its
+  address every time, to see it again. The window itself shows one line that says it still works.
+
 ## 0.19.5 - 2026-12-08
 
 - Tray: once you choose to show the red dot on the taskbar, Windows keeps it there. Windows

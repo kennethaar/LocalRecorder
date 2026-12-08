@@ -32,6 +32,19 @@ title Local Recorder %VER%
 echo Starting Local Recorder...
 echo This window closes by itself.
 
+rem What the app does, with pictures: a page in the browser on the first start of each version
+rem (a new user, and everyone after an update), and its address on every start, to see it again.
+set "PAGE=%APP%\docs\welcome.html"
+call :page_url
+echo.
+echo How it works: %PAGE_URL%
+set "SEEN="
+if exist "%DATA%\welcome.seen" set /p SEEN=<"%DATA%\welcome.seen"
+if not "%SEEN%"=="%VER%" if exist "%PAGE%" (
+  start "" "%PAGE%"
+  >"%DATA%\welcome.seen" echo %VER%
+)
+
 rem Nothing changed since the last sync (the same uv.lock and pyproject.toml): no need for uv,
 rem which takes a moment to find and to ask. A new env has no copies, so it is synced.
 set "SYNCED=%ENV%\synced"
@@ -100,44 +113,45 @@ goto :wait_ready
 del "%LOCALRECORDER_READY%" >nul 2>&1
 exit /b 0
 
-rem The first start takes a few minutes: slides say what the app does meanwhile. One slide
-rem every 8 seconds, from firststart.txt; the spinner and the clock show it still works.
+rem The first start takes a few minutes: the page in the browser says what the app does
+rem meanwhile, and one line here shows it still works. The line is rewritten in place (it ends
+rem in a carriage return), not redrawn: the slides that were redrawn here each second blinked.
 :slides
 set "DONE=%DATA%\setup.done"
-set "SLIDES=%APP%\src\localrecorder\firststart.txt"
 if exist "%DONE%" del "%DONE%"
 start "" /b cmd /d /c ""%SELF%" __sync"
-set "LAST=1"
-for /f "usebackq eol=# tokens=1 delims=|" %%a in ("%SLIDES%") do set "LAST=%%a"
+rem A carriage return, from copy's output (cmd.exe: the launcher may be in OneDrive, where copy /z fails).
+for /f %%c in ('copy /z "%ComSpec%" nul') do set "CR=%%c"
+echo.
 set /a SEC=0
-:slide
+:progress
 if exist "%DONE%" goto :slides_done
-set /a N=SEC/8 %% LAST + 1, M=SEC/60, S=SEC %% 60, K=SEC %% 4
+set /a M=SEC/60, S=SEC %% 60, K=SEC %% 4
 if %S% lss 10 set "S=0%S%"
 if %K%==0 set "SP=-"
 if %K%==1 set "SP=\"
-if %K%==2 set "SP=^|"
+if %K%==2 set "SP=|"
 if %K%==3 set "SP=/"
-if exist "%ENV%\Scripts\python.exe" (set "STEP=getting libraries") else (set "STEP=getting Python")
-cls
-echo.
-echo  Local Recorder  [ %SP% ]  %STEP%   %M%:%S%
-echo  ------------------------------------------------------
-echo.
-for /f "usebackq eol=# tokens=1* delims=|" %%a in ("%SLIDES%") do if "%%a"=="%N%t" echo    %%b
-echo.
-for /f "usebackq eol=# tokens=1* delims=|" %%a in ("%SLIDES%") do if "%%a"=="%N%" echo    %%b
-echo.
-echo  ------------------------------------------------------
-echo    %N% of %LAST%                     This window closes by itself.
+if exist "%ENV%\Scripts\python.exe" (set "STEP=Getting libraries") else (set "STEP=Getting Python   ")
+setlocal EnableDelayedExpansion
+<nul set /p "=[ %SP% ]  %STEP%  %M%:%S%  !CR!"
+endlocal
 ping -n 2 127.0.0.1 >nul
 set /a SEC+=1
-goto :slide
+goto :progress
 :slides_done
+echo.
 set /p RC=<"%DONE%"
 del "%DONE%"
-cls
 exit /b %RC%
+
+rem The page's address as a file: link the terminal can open: forward slashes, spaces as %20.
+:page_url
+set "PAGE_URL=%PAGE:\=/%"
+setlocal EnableDelayedExpansion
+set "PAGE_URL=!PAGE_URL: =%%20!"
+for /f "delims=" %%u in ("!PAGE_URL!") do endlocal & set "PAGE_URL=file:///%%u"
+exit /b 0
 
 :find_python
 rem The env's own Python, started directly: the env's pythonw.exe is a redirector that starts it

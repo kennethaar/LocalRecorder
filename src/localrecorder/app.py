@@ -58,8 +58,7 @@ class App(QObject):
         self.call = detect.CallWatch()
         self.call_app = ""
         self.for_call = False
-        # Asking first (B, 2026-12-05): step 1 Tell others, step 2 They agreed: Record; the call's app.
-        self.ask_step = 0
+        # Asking first (C, 2026-12-08): one click, They agreed: Record; the call's app.
         self.ask_app = ""
         self.ends_at = 0.0
         self.next_phase = ""
@@ -124,6 +123,7 @@ class App(QObject):
         self.panel.action.connect(self.toggle)
         self.panel.other.connect(self.second_button)
         self.panel.cancel.connect(self.cancel_ask)
+        self.panel.copy.connect(self.tell_others)
         self.panel.mark.connect(self.mark)
         self.marks, self.part_start = [], 0.0   # this part's marks, in seconds from its start
         self.panel.can_close = lambda: self.state not in ("Recording", "Starting", "Saving")   # Asking: closing says no
@@ -257,28 +257,22 @@ class App(QObject):
             self.show_panel()
         elif self.state == "Asking":
             self.ask_next()
-        else:   # Tell others, or the shortcut: copies the notice; They agreed: Record is next
-            self.tell_others()
-            self.ask(step=2)
+        else:   # Record, or the shortcut: asks; They agreed: Record is next
+            self.ask()
 
-    def ask(self, app="", step=1):
+    def ask(self, app=""):
         """Before every recording, by hand or for a call: nothing records until the user says
-        the others agreed. app: the call's app; "" for Tell others or the shortcut. step 2: the
-        notice is copied already. The capture helper starts loading meanwhile."""
-        self.state, self.ask_step, self.ask_app = "Asking", step, app
+        the others agreed. app: the call's app; "" for Record or the shortcut. The capture
+        helper starts loading meanwhile."""
+        self.state, self.ask_app = "Asking", app
         say("Asking first%s" % (" for the call in " + app if app else ""))
         self.ready_capture()
         self.show_state()
         self.show_panel()
 
     def ask_next(self):
-        """Tell others copies the notice; They agreed: Record starts the recording."""
+        """They agreed: Record starts the recording."""
         if self.state != "Asking":
-            return
-        if self.ask_step == 1:
-            self.tell_others()
-            self.ask_step = 2
-            self.show_state()
             return
         app = self.ask_app
         say("They agreed: record")
@@ -293,7 +287,7 @@ class App(QObject):
         if self.state != "Asking":
             return
         say("Not recorded: the user said no")
-        self.state, self.ask_step, self.ask_app = "Ready", 0, ""
+        self.state, self.ask_app = "Ready", ""
         self.drop_ready_capture()   # closes the devices it opened
         self.keep_ready()
         self.show_state()
@@ -687,7 +681,7 @@ class App(QObject):
 
     def show_state(self):
         if self.state == "Asking":
-            v = states.ask_lines(self.ask_step, self.ask_app)
+            v = states.ask_lines(self.ask_app)
             self.panel.set_note_tip(announce.current(system_language()))
             self.tray.setIcon(self.icons["idle"])
         elif self.state == "Recording":
@@ -708,8 +702,8 @@ class App(QObject):
 
     # ------------------------------------------------------------ calls
     def detect_call(self):
-        """Every 2 s. A call starting asks first, on the panel: Tell others, then They agreed:
-        Record. When it ends, a question not answered goes away, and a recording started for it
+        """Every 2 s. A call starting asks first, on the panel: They agreed: Record, one click.
+        When it ends, a question not answered goes away, and a recording started for it
         stops by itself a minute later unless Keep going."""
         if not self.s.detect or self.call_check.busy or not detect.available():
             return   # the last check still running (a stuck sound system): this poll is skipped
