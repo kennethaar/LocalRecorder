@@ -22,6 +22,7 @@ import argparse
 import fnmatch
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -272,9 +273,38 @@ def out_of_memory(e):
 PAUSE = 1.0   # seconds between two words that start a new line
 
 
+# Subtitle credits Whisper learned from films and writes over silence or noise ("Teksting av
+# Nicolai Winther", "Subtitles by the Amara.org community"). Only a whole line that is a credit:
+# the lead word, maybe "av"/"by"/":", then one to four capitalised names, nothing else.
+_CREDIT = re.compile(
+    r"(?i:teksting|tekstet|tekst|undertekst\w*|undertext\w*|oversatt|oversettelse|subtitles|subtitled"
+    r"|captions?)(?:\s+(?i:av|by|ved|fra))?\s*:?\s+(?:[A-ZÆØÅÄÖ][\w.\-]*\s*){1,4}")
+
+
+def is_credit(text):
+    """True when a line is only a subtitle credit, never said in a call."""
+    t = text.strip().rstrip(".!")
+    if "amara.org" in t.lower() and len(t.split()) <= 8:
+        return True
+    return bool(_CREDIT.fullmatch(t))
+
+
+def made_up(segment):
+    """A segment Whisper wrote without hearing speech: a subtitle credit, or Whisper's own rule
+    (no_speech_prob over 0.6 with avg_logprob under -1), which the batched pipeline used after
+    Stop does not apply itself."""
+    if is_credit(str(segment.text)):
+        return True
+    no_speech = getattr(segment, "no_speech_prob", None)
+    logprob = getattr(segment, "avg_logprob", None)
+    return no_speech is not None and logprob is not None and no_speech > 0.6 and logprob < -1.0
+
+
 def rows_of(segments, speaker):
     """One row per stretch of speech. Whisper's segments can span 30 s and several turns of a
-    call, so they are split where the words pause, using the words' own times."""
+    call, so they are split where the words pause, using the words' own times. Lines Whisper
+    made up over silence are left out (made_up)."""
+    segments = [s for s in segments if not made_up(s)]
     rows = []
 
     def add(start, end, words):

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.1 - 2026-12-10
+
+- Transcripts: lines Whisper makes up over silence are left out, such as the subtitle credit
+  "Teksting av Nicolai Winther", Amara.org credits, and unsure text where it heard no speech.
+
 ## 0.21.0 - 2026-12-09
 
 - Your notes: after Stop, + Your notes pastes your own notes from the call, and the summary and
