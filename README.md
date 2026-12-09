@@ -12,7 +12,7 @@ For Windows and Linux. Works with any call app: Teams, Zoom, Meet, Slack, Discor
    <img src="docs/ask.png" width="268" alt="The panel asks: Tell others">
 
 2. When they agree, click **They agreed: Record**. Nothing records before that: recording without
-   telling them is against the law in many places. Don't want to record? Click **×**.
+   telling them is against the law in most places, and rude everywhere. Don't want to record? Click **×**.
 
    <img src="docs/agreed.png" width="431" alt="Then: They agreed: Record">
 
@@ -34,6 +34,8 @@ Not in a call app? Click **Record** on the panel, or press **Ctrl+Alt+R**.
   mean the same: *doctor* finds "emails from the hospital", in any language.
 - **Copy transcript** copies every word of the call.
 - Wrong microphone or speakers, or the notice in another language? **Settings**.
+- Names spelled wrong? Add them in **Settings > Names and words**.
+- Took notes in the call? Click **+ Your notes** after Stop and paste them: the summary uses them.
 
 The app hears your voice and the others' separately, so it knows who promised what, and who said
 what.

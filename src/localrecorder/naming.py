@@ -71,13 +71,13 @@ def rename_recording(wav: Path, title: str) -> Path | None:
     new = wav.with_name("%s - %s - %s%s%s" % (m.group(1), clean_title(title), m.group(2), m.group(3), wav.suffix))
     if new == wav:
         return wav
-    if new.exists() or any(transcript_path(new, e).exists() for e in ("txt", "srt", "marks", "highlights", "notes")):
+    if new.exists() or any(transcript_path(new, e).exists() for e in ("txt", "srt", "marks", "highlights", "notes", "mynotes")):
         return None
     try:
         wav.rename(new)
     except OSError:
         return None
-    for e in ("txt", "srt", "marks", "highlights", "notes"):
+    for e in ("txt", "srt", "marks", "highlights", "notes", "mynotes"):
         if transcript_path(wav, e).exists():
             try:
                 transcript_path(wav, e).rename(transcript_path(new, e))

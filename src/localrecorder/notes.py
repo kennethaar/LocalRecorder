@@ -52,6 +52,7 @@ LLAMA_DIR = paths.app_dir() / "llama" / LLAMA_BUILD
 MODEL_REPO = "unsloth/Qwen3-4B-Instruct-2507-GGUF"
 MODEL_FILE = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
 PIECE_WORDS = 1400
+MINE_LIMIT = 3000   # characters of the user's own notes the model reads: about 1,000 tokens
 NEAR = 120   # s: an item's words are looked for in the turns this close to the time it gives
 _SMALL = set("a an the to of and or for in on at with from by is are be i ll will we you it that this "
              "my your our me us he she they them his her its can do".split())
@@ -106,6 +107,35 @@ def write(recording, n) -> None:
     tmp = path(recording).with_suffix(".notes.tmp")
     tmp.write_text(json.dumps(n, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, path(recording))
+
+
+# ------------------------------------------------------------------ your notes (<name>.mynotes)
+def mine_path(recording) -> Path:
+    return Path(recording).with_suffix(".mynotes")
+
+
+def read_mine(recording) -> str:
+    """The user's own notes from the call, pasted after Stop (mockup A, 2026-12-09), or ""."""
+    try:
+        return mine_path(recording).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def write_mine(recording, text) -> None:
+    text = text.strip()
+    if not text:
+        mine_path(recording).unlink(missing_ok=True)
+        return
+    tmp = mine_path(recording).with_suffix(".mynotes.tmp")
+    tmp.write_text(text + "\n", encoding="utf-8")
+    os.replace(tmp, mine_path(recording))
+
+
+def _told_mine(mine):
+    mine = (mine or "").strip()[:MINE_LIMIT]
+    return ("The user's own notes from this meeting. Use them for names, numbers and what mattered most; "
+            "to-dos and waiting-fors still come only from the transcript:\n" + mine) if mine else ""
 
 
 def set_done(recording, kind, index, done) -> None:
@@ -264,15 +294,19 @@ def _ground(items, piece, kind, ask):
     return kept
 
 
-def analyse(segs, ask, progress=lambda part, parts: None):
-    """The notes for a transcript. ask(system, user, max_tokens, schema=None) -> the model's reply."""
+def analyse(segs, ask, progress=lambda part, parts: None, mine=""):
+    """The notes for a transcript. ask(system, user, max_tokens, schema=None) -> the model's reply.
+    mine: the user's own notes from the call; every part and the summing up see them."""
     ps = pieces(turns(segs))
     n = {"summary": "", "topics": [], "todos": [], "waiting": []}
     summaries = []
+    from . import words
+    told = "\n".join(p for p in (words.spelled(), _told_mine(mine)) if p)   # Names and words, your notes
+    system = "\n".join(p for p in (PIECE, told) if p)
     for k, piece in enumerate(ps, 1):
         progress(k - 1, len(ps))
         lines = "\n".join("[%s] %s: %s" % (_hms(t[0]), t[1], t[2]) for t in piece)
-        d = _parse(ask(PIECE, lines, 500, SCHEMA))
+        d = _parse(ask(system, lines, 500, SCHEMA))
         if d is None:
             say("Part %d of %d: the model's answer was not readable, left out" % (k, len(ps)))
             continue
@@ -289,7 +323,7 @@ def analyse(segs, ask, progress=lambda part, parts: None):
     if len(summaries) == 1:
         n["summary"] = summaries[0]
     elif summaries:
-        n["summary"] = ask(JOIN, "\n\n".join(summaries), 400).strip()
+        n["summary"] = ask("\n".join(p for p in (JOIN, told) if p), "\n\n".join(summaries), 400).strip()
     return n
 
 
@@ -568,7 +602,8 @@ def main(argv=None, kept=None):
                 emit(state="Highlight", title=title, **{"from": start, "to": end})
             say("Highlights named in %.0f s" % (time.time() - begin))
         elif srt:
-            n = analyse(segs, server.ask, lambda part, parts: emit(state="Working", part=part, parts=parts))
+            n = analyse(segs, server.ask, lambda part, parts: emit(state="Working", part=part, parts=parts),
+                        mine=read_mine(srt))
             n["model"] = MODEL_FILE
             Path(out).write_text(json.dumps(n, ensure_ascii=False), encoding="utf-8")
             say("Notes ready in %.0f s: %d to-dos, %d waiting, %d topics" % (time.time() - begin, len(n["todos"]), len(n["waiting"]), len(n["topics"])))

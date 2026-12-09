@@ -34,7 +34,7 @@ import threading  # noqa: E402
 import time  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from . import log, transcribe, wav  # noqa: E402
+from . import log, transcribe, wav, words  # noqa: E402
 
 SR = transcribe.SAMPLE_RATE
 THREADS_PER_SIDE = 1    # the maintainer's limit (2026-12-06): one core for Others, one for Me
@@ -217,9 +217,10 @@ def recognizer(model, name, speaker, language):
             r = model.recognize([clip])[0]
             return transcribe.piece_rows([(start, start + len(clip) / SR, r.tokens or [], r.timestamps or [])], speaker)
     else:
+        told = words.prompt() or None   # Names and words: spelled the user's way
         def rec(clip, start):
             segs, _ = model.transcribe(clip, language=language, vad_filter=False, word_timestamps=True,
-                                       condition_on_previous_text=False)
+                                       condition_on_previous_text=False, initial_prompt=told)
             return transcribe.shift_rows(transcribe.rows_of(list(segs), speaker), start)
     return rec
 

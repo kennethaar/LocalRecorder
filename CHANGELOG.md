@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.21.0 - 2026-12-09
+
+- Your notes: after Stop, + Your notes pastes your own notes from the call, and the summary and
+  to-dos use them for names, numbers and what mattered. The summary waits while the box is
+  open. Later, the same link by the summary writes a new one with them. Kept beside the
+  recording as <name>.mynotes; up to 3,000 characters are read.
+
+## 0.20.0 - 2026-12-09
+
+- Names and words: a list in Settings of names and words your calls use. Transcripts spell
+  them that way, while recording and after Stop, and so do the summary and to-dos. English
+  calls' transcripts are not helped: their speech model takes no list. Too long a list says so:
+  the speech model reads about 400 characters.
+
+## 0.19.9 - 2026-12-08
+
+- First start: the animation shows the panel as it asks now: say you're recording or copy the
+  notice with ⧉, then They agreed: Record. It showed the Tell others button, which is gone.
+- Words: recording without telling them is against the law in most places, and rude
+  everywhere. The first-start page, the slides and the README say it alike.
+
 ## 0.19.8 - 2026-12-08
 
 - Title bar: says Local Recorder once, with its version, not "Local Recorder 0.19.8 - Local

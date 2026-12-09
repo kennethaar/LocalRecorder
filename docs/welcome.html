@@ -132,19 +132,19 @@ const SCENES = [`
     + pg col
     + pn panel > pg
     + pa quiet > pn | Call in Teams
-    + pb btn on > pn | Tell others
-    + px quiet > pn | ×
-    w 1400
-    o o pb below | Copies a notice for the chat
-    w 2800
-    p pb
-    - o
-    - pn
-    + pn panel > pg
-    + pa quiet > pn | Call in Teams
-    + pc > pn | Paste it in the chat.
+    + ps row > pn
+    + pt > ps | Say you're recording
+    + pc btn > ps | ⧉
     + pr btn on dot > pn | They agreed: Record
     + px quiet > pn | ×
+    w 1400
+    say | Say you're recording, or copy the notice with ⧉.
+    o o pt below | Say it out loud
+    w 2400
+    o o pc below | Or copy the notice for the chat
+    w 2600
+    p pc
+    - o
     + ch card col > pg
     + c1 quiet > ch | Meeting chat
     + c2 field > ch
@@ -158,7 +158,8 @@ const SCENES = [`
     + c3a who > c3 | Anna
     + c3b > c3 | Fine by me
     w 1200
-    o o pr below | Once they agree
+    say | Once they agree, click They agreed: Record.
+    o o pr below | Starts recording
     w 2600
     p pr
     - o
@@ -173,7 +174,7 @@ const SCENES = [`
     + st btn on > pn | Stop
     w 1000
     t tm | 00:02
-    say | Recording without telling them is against the law in many places.
+    say | Recording without telling them is against the law in most places, & rude everywhere.
     w 1000
     t tm | 00:03
     w 1000

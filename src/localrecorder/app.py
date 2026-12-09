@@ -94,6 +94,7 @@ class App(QObject):
         self.nt = None
         self.nt_wav = ""
         self.nt_waiting = []
+        self.mine_wav, self.mine_box = "", None   # Your notes: while its box is open, that summary waits
         self.nt_part = self.nt_parts = 0
         self.nt_download = ""
         self.nt_error = ""
@@ -132,6 +133,7 @@ class App(QObject):
         self.notice = Notice()
         self.notice.primary.connect(self.notice_primary)
         self.notice.rename.connect(lambda: self.rename(self.notice_wav))
+        self.notice.mine.connect(self.edit_mine)
         self.notice.closed.connect(self.tell_tray)
 
         self.icons = {k: tray_icon(k) for k in ("idle", "recording")}
@@ -567,6 +569,8 @@ class App(QObject):
             self.s.save()
         if self.notice_wav == wav:
             self.notice_wav = str(new)
+        if self.mine_wav == wav:
+            self.mine_wav = str(new)
         win = self.players.pop(wav, None)
         if win is not None:
             self.players[str(new)] = win
@@ -674,8 +678,10 @@ class App(QObject):
         if self.tx_state == "Working" and self.notice.isVisible() and self.notice_wav == self.tx_wav:
             self.update_notice()
         free = self.nt is None and self.hl is None and self.an is None   # one local AI at a time
-        if free and self.nt_waiting and self.state == "Ready" and self.tx_state != "Working":
-            self.start_notes(self.nt_waiting.pop(0))
+        nxt = self.next_notes()
+        if free and nxt and self.state == "Ready" and self.tx_state != "Working":
+            self.nt_waiting.remove(nxt)
+            self.start_notes(nxt)
         elif free and self.hl_waiting and self.state == "Ready" and self.tx_state != "Working":
             self.start_naming(self.hl_waiting.pop(0))
 
@@ -770,6 +776,9 @@ class App(QObject):
             return
         tx = self.notice_tx(wav)
         summary = self.summary_of(wav) if tx == "ready" else ""
+        from . import notes
+        # Your notes: until the summary is being written; then the recording window has it.
+        mine = states.mine_link(bool(notes.read_mine(wav))) if summary in ("", "waiting") else ""
         if tx == "ready" and not summary:
             self.notice.hide()   # no summary comes: nothing left to wait for
             return
@@ -782,7 +791,9 @@ class App(QObject):
             if summary in ("waiting", "busy"):
                 line = states.summary_line(self.nt_part, self.nt_parts, self.nt_download) if summary == "busy" else states.summary_line(0, 0)
                 percent = round(100 * self.nt_part / self.nt_parts) if summary == "busy" and self.nt_parts else -1
-            self.notice.show_view(v.heading, name, when, True, v.primary, line, percent)
+                if summary == "waiting" and self.mine_box is not None and self.mine_wav == wav:
+                    line, percent = states.MINE_WAITS, None
+            self.notice.show_view(v.heading, name, when, True, v.primary, line, percent, mine)
             return
         kind = "Incomplete" if naming.is_incomplete(Path(wav)) else "Saved"
         v = states.notice_view(kind, tx)
@@ -802,7 +813,7 @@ class App(QObject):
             line = "Number %d in line. It starts by itself." % (self.queue.waiting.index(wav) + 1)
         elif tx == "failed":
             line = self.tx_error
-        self.notice.show_view(v.heading, name, when, True, v.primary, line, percent)
+        self.notice.show_view(v.heading, name, when, True, v.primary, line, percent, mine)
 
     def notice_primary(self):
         wav = self.notice_wav
@@ -882,7 +893,8 @@ class App(QObject):
                                save_format=self.keep_format, highlights=marks.read_highlights(wav),
                                save_highlights=lambda items: self.save_highlights(win.wav, items),
                                name_highlights=lambda: self.queue_naming(win.wav),
-                               recordings=lambda folder=Path(self.s.folder): naming.by_time(folder))
+                               recordings=lambda folder=Path(self.s.folder): naming.by_time(folder),
+                               mine=notes.read_mine(wav), save_mine=lambda text: notes.write_mine(win.wav, text))
         win.switch.connect(lambda other: self.switch_recording(win, other))
         win.all_recordings.connect(self.open_recordings)
         if at is not None:
@@ -1093,6 +1105,34 @@ class App(QObject):
             busy = self.notes_state(wav) == "busy"
             win.show_notes_status(self.notes_state(wav), self.nt_part if busy else 0, self.nt_parts if busy else 0,
                                   self.nt_download if busy else "", self.nt_failed.get(wav, ""))
+
+    def next_notes(self):
+        """The next summary to write: not one whose Your notes box is open."""
+        held = Path(self.mine_wav).with_suffix("") if self.mine_wav else None
+        return next((w for w in self.nt_waiting if Path(w).with_suffix("") != held), None)
+
+    def edit_mine(self):
+        """Your notes, from the window after Stop (mockup A, 2026-12-09). Its summary waits
+        until Save or Cancel; Save keeps them beside the recording for it."""
+        from . import notes
+        from .windows import TextDialog
+        if self.mine_box is not None:
+            to_front(self.mine_box)
+            return
+        wav = self.mine_wav = self.notice_wav
+        say("Your notes: summary waits for %s" % wav)
+        box = self.mine_box = TextDialog(None, states.MINE, states.MINE_TIP, notes.read_mine(wav), states.mine_note)
+
+        def done(result):
+            if result:
+                notes.write_mine(self.mine_wav, box.text.toPlainText())
+                say("Your notes saved for %s" % self.mine_wav)
+            self.mine_wav, self.mine_box = "", None
+            self.update_notice()
+        box.finished.connect(done)
+        box.show()
+        to_front(box)
+        self.update_notice()
 
     def queue_notes(self, wav):
         """After a transcript (or Write summary / Try again): its notes, when the app is free."""

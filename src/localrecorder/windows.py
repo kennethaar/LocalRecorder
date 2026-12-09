@@ -591,6 +591,7 @@ class Notice(Floating):
     taskbar with a minimise button, so it can be put away and found again while it works."""
     primary = Signal()
     rename = Signal()
+    mine = Signal()   # Your notes
 
     def __init__(self):
         super().__init__(in_taskbar=True)
@@ -622,12 +623,18 @@ class Notice(Floating):
             w.setFixedWidth(440)
             self.box.addWidget(w)
         row = QHBoxLayout()
+        # Your notes (mockup A, 2026-12-09): after Stop, before the summary.
+        self.mine_link = _link(lambda _: self.mine.emit())
+        row.addWidget(self.mine_link)
         row.addStretch(1)
         row.addWidget(self.button)
         self.box.addSpacing(6)
         self.box.addLayout(row)
 
-    def show_view(self, heading, name, when, can_rename, primary, line="", percent=None):
+    def show_view(self, heading, name, when, can_rename, primary, line="", percent=None, mine=""):
+        """mine: the Your notes link's words; "" hides it."""
+        self.mine_link.setText("<a href='mine'>%s</a>" % _esc(mine))
+        self.mine_link.setVisible(bool(mine))
         self.heading.setText(heading)
         self.name.setText(("%s &nbsp;%s&nbsp; <a href='rename'>Rename</a>" % (_esc(name), DOT)) if can_rename else _esc(name))
         self.when.setText(when)
@@ -645,6 +652,38 @@ class Notice(Floating):
                 self.progress.setValue(percent)
         self.button.setText(primary)
         self.fit()
+
+
+class TextDialog(QDialog):
+    """A box of text with Save: Names and words (mockup B) and Your notes (mockup A),
+    2026-12-09. note(text): a quiet line under it, updated as the user types ("" hides it)."""
+
+    def __init__(self, parent, title, tip, text, note=lambda text: ""):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.addWidget(_label(tip))
+        self.text = QPlainTextEdit(text)
+        lay.addWidget(self.text)
+        self.note = _label(quiet=True)
+        lay.addWidget(self.note)
+
+        def show_note():
+            self.note.setText(note(self.text.toPlainText()))
+            self.note.setVisible(bool(self.note.text()))
+        self.text.textChanged.connect(show_note)
+        show_note()
+        row = QHBoxLayout()
+        row.addStretch(1)
+        save, cancel = QPushButton("Save"), QPushButton("Cancel")
+        save.setDefault(True)
+        save.clicked.connect(self.accept)
+        cancel.clicked.connect(self.reject)
+        row.addWidget(save)
+        row.addWidget(cancel)
+        lay.addLayout(row)
+        self.resize(380, 420)
 
 
 class SettingsDialog(QDialog):
@@ -748,6 +787,23 @@ class SettingsDialog(QDialog):
         cost.setContentsMargins(24, 0, 0, 0)
         lay.addWidget(cost)
 
+        # Names and words (mockup B, 2026-12-09): how many, and a box to change them.
+        lay.addSpacing(12)
+        row = QHBoxLayout()
+        row.addWidget(_label(_states().WORDS, wrap=False))
+        row.addStretch(1)
+        self.words_count = _label(wrap=False)
+        row.addWidget(self.words_count)
+        edit = QPushButton("Edit...")
+        edit.setAutoDefault(False)
+        edit.clicked.connect(self._edit_words)
+        row.addWidget(edit)
+        lay.addLayout(row)
+        self.words_note = _label(quiet=True)
+        lay.addWidget(self.words_note)
+        self.words_box = None
+        self._show_words()
+
         self._announcement(lay, system_lang)
 
         lay.addSpacing(12)
@@ -798,6 +854,20 @@ class SettingsDialog(QDialog):
         self.timer = QTimer(self, interval=50, timeout=self._levels)
         self.timer.start()
         self.setMinimumWidth(480)
+
+    def _show_words(self):
+        from . import words
+        n = len(words.load())
+        self.words_count.setText(str(n) if n else "")
+        self.words_note.setText(words.note())
+        self.words_note.setVisible(bool(self.words_note.text()))
+
+    def _edit_words(self):
+        """Its Save saves the list at once: the transcriber and the summary read the file."""
+        from . import words
+        box = self.words_box = TextDialog(self, _states().WORDS, _states().WORDS_TIP, "\n".join(words.load()))
+        box.accepted.connect(lambda: (words.save(box.text.toPlainText()), self._show_words()))
+        box.open()
 
     def _announcement(self, lay, system_lang):
         """The notice Copy notice copies, per language (Announce 1, 2026-12-05)."""
@@ -1708,8 +1778,8 @@ class TranscriptWindow(QWidget):
                  save_marks=lambda seconds: None, notes=None, notes_status="", save_notes=lambda n: None,
                  write_notes=lambda: None, notes_format="Email", save_format=lambda fmt: None,
                  highlights=(), save_highlights=lambda items: None, name_highlights=lambda: None,
-                 recordings=None):
-        """marks: the times pressed, from the .marks file. save_marks(seconds): writes them
+                 recordings=None, mine="", save_mine=lambda text: None):
+        """mine: the user's own notes from the call; save_mine(text) keeps them. marks: the times pressed, from the .marks file. save_marks(seconds): writes them
         back after the user moved one. notes: the .notes (summary, to-dos...), or None with
         notes_status saying why (states.notes_status). save_notes(notes): after a tick.
         write_notes(): Write summary / Try again. notes_format: what Copy notes copies, one of
@@ -1729,6 +1799,7 @@ class TranscriptWindow(QWidget):
         self.save_highlights, self.name_highlights = save_highlights, name_highlights
         self.notes, self.save_notes, self.write_notes = notes, save_notes, write_notes
         self.notes_format, self.save_format = notes_format, save_format
+        self.mine, self.save_mine, self.mine_box = mine, save_mine, None
         self.setWindowTitle(TITLE)
         self.nstatus = (notes_status, 0, 0, "", "")
         self.tags = {}
@@ -1948,6 +2019,8 @@ class TranscriptWindow(QWidget):
                 self.play_mark(int(href[5:]))
             elif href.startswith("hl:"):
                 self.play_highlight(int(href[3:]))
+            elif href == "mine":
+                self.edit_mine()
             else:
                 self.write_notes()
         if n is None:
@@ -1992,6 +2065,11 @@ class TranscriptWindow(QWidget):
                     at.setToolTip("Show this line in the transcript and play it")
                     row.addWidget(at)
                     col.addLayout(row)
+        if self.nstatus[0] != "busy" or n is not None:   # Your notes (mockup A, 2026-12-09)
+            mine = _link(go)
+            mine.setText("<a href='mine'>%s</a>" % _esc(st.mine_link(bool(self.mine))))
+            col.addSpacing(10)
+            col.addWidget(mine)
         if self.marks:   # Notes B, 2026-12-05: after To do and Waiting for, before Topics
             col.addSpacing(10)
             col.addWidget(_label(st.BOOKMARKS_HEADING, bold=True, quiet=True))
@@ -2027,6 +2105,21 @@ class TranscriptWindow(QWidget):
         self.todobar.update()
         if self.narrow is not None:
             self._arrange()
+
+    def edit_mine(self):
+        """Your notes: saved, then, with a summary there, a new one is written with them."""
+        st = self._states
+        box = self.mine_box = TextDialog(self, st.MINE, st.MINE_TIP, self.mine, st.mine_note)
+
+        def saved():
+            self.mine = box.text.toPlainText().strip()
+            self.save_mine(self.mine)
+            if self.notes is not None:
+                self.summarize_again()
+            else:
+                self._fill_notes()
+        box.accepted.connect(saved)
+        box.open()
 
     def summarize_again(self):
         """A new summary and to-dos, after asking: they replace these, ticks too."""

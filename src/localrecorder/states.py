@@ -108,6 +108,27 @@ def notice_view(kind: str, tx: str) -> View:
 # the summary's 4 GB; README's "The price of staying local" has the whole table.
 KEEP_AI = ("Keep the AI loaded", "Transcripts and summaries start sooner. Uses about 6 GB more memory.")
 
+# Settings: Names and words (mockup B, 2026-12-09), the row and its box.
+WORDS = "Names and words"
+WORDS_TIP = "Spelled like this in transcripts and notes. One per line."
+WORDS_TOO_LONG = "Too long: the last lines are left out."
+
+# Your notes (mockup A, 2026-12-09): pasted after Stop, before the summary; the link, its box,
+# and the line while the summary waits for them.
+MINE = "Your notes"
+MINE_TIP = "Paste your notes from the call. The summary uses them."
+MINE_TOO_LONG = "Too long: only the first 3,000 characters are used."
+MINE_WAITS = "Summary waits for your notes"
+
+
+def mine_link(has: bool) -> str:
+    return ("✎ " if has else "+ ") + MINE
+
+
+def mine_note(text: str) -> str:
+    from .notes import MINE_LIMIT
+    return MINE_TOO_LONG if len(text.strip()) > MINE_LIMIT else ""
+
 
 def summary_view(summary: str) -> View:
     """The recording window once the transcript is written: it stays until the summary is

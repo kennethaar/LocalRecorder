@@ -27,7 +27,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import log
+from . import log, words
 from .transcript import remove_echo
 
 SAMPLE_RATE = 16000
@@ -519,6 +519,7 @@ def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
                 language = model.transcribe(sample, beam_size=1)[1].language
             say("Language: %s" % language)
         wanted = model_name or model_for(language)
+        told = words.prompt(hint)   # Names and words, then the title
         if wanted != loaded:
             del model
             model = _model(kept, wanted, threads, used)
@@ -550,7 +551,7 @@ def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
                         # With timestamps, a 30 s piece comes back as sentences with their own
                         # times; without, as one line, and the turns of a call run together.
                         gen, info = pipe.transcribe(audio[sp], language=language, batch_size=size,
-                                                    initial_prompt=hint.strip() or None, without_timestamps=False,
+                                                    initial_prompt=told or None, without_timestamps=False,
                                                     word_timestamps=True)
                         segments = []
                         for s in gen:

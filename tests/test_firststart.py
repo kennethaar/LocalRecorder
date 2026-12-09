@@ -121,6 +121,23 @@ def test_the_page_says_why_to_tell_others_first():
     assert "Tell others" in words and "They agreed: Record" in words
 
 
+def test_the_page_and_the_slides_give_the_same_reason():
+    slide = " ".join(_slides()[2][1])
+    reason = slide[slide.index("Recording without"):]
+    says = [w for op, w in _animations()[0] if op == "say"]
+    assert reason in says and "rude everywhere" in reason
+
+
+def test_the_page_shows_the_panel_as_it_asks_now():
+    """One click (0.19.7): the panel says Say you're recording, ⧉ copies the notice, They
+    agreed: Record records. No Tell others button any more."""
+    from localrecorder import states
+    first = _animations()[0]
+    parts = [w for op, w in first if op.startswith("+")]
+    assert states.SAY_IT in parts and "⧉" in parts and states.AGREED in parts
+    assert "Tell others" not in parts
+
+
 def test_the_summary_scene_shows_to_dos_and_waiting_fors():
     words = " ".join(w for anim in _animations() for _, w in anim)
     assert "To do" in words and "Waiting for" in words
