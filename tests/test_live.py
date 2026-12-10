@@ -123,3 +123,24 @@ def test_the_live_work_follows_the_recording_to_its_saved_name(tmp_path):
 
 def test_one_core_for_each_side():
     assert live.THREADS_PER_SIDE == 1
+
+
+def test_the_people_on_the_other_side_are_told_apart_in_the_transcript(tmp_path, monkeypatch):
+    """After Stop, each voice on the Others side has its own name; its print is left beside the
+    transcript for the app to keep beside the recording."""
+    rec = tmp_path / "call.wav"
+    write_wav(rec, tone(12, 1, 3) + tone(12, 8, 3) * 2, tone(12, 5, 1))
+    parts = live.part_paths(rec, tmp_path)
+    live.write_part(parts["Others"], "en", transcribe.ENGLISH_MODEL, 11 * SR,
+                    ["1.000\t4.000\tOthers\tHello there.", "8.000\t11.000\tOthers\tAnd me."])
+    live.write_part(parts["Me"], "en", transcribe.ENGLISH_MODEL, 11 * SR, ["5.000\t6.000\tMe\tHi."])
+
+    class Loudness:   # a fake voiceprint: how loud it is says who it is
+        def print_of(self, clip):
+            return np.array([1.0, 0.0]) if np.abs(clip).max() < 0.4 else np.array([0.0, 1.0])
+    monkeypatch.setattr(transcribe, "voice_model", lambda threads: Loudness())
+    out = tmp_path / "out.tsv"
+    transcribe.main(str(rec), str(out), work_dir=tmp_path)
+    rows = sorted((r.split("\t") for r in out.read_text().splitlines()), key=lambda r: float(r[0]))   # by time, as the .txt
+    assert [r[2] for r in rows] == ["Voice 1", "Me", "Voice 2"]
+    assert set(json.loads(Path(str(out) + ".voices").read_text())) == {"Voice 1", "Voice 2"}

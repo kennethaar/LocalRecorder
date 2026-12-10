@@ -63,7 +63,7 @@ def recording_title(wav: Path) -> tuple[str, str]:
 def rename_recording(wav: Path, title: str) -> Path | None:
     """Gives a saved recording a new name. The time, the id and the incomplete note stay; the .txt
     and .srt follow it. Never overwrites a file. Returns the new path (the same one when nothing
-    changed), or None when it cannot. Its marks and notes follow too."""
+    changed), or None when it cannot. Its marks, notes and voiceprints follow too."""
     wav = Path(wav)
     m = re.match(r"^(\d{4}-\d\d-\d\d \d{6}) - .+ - ([0-9A-Fa-f]{8})((?: - (?:Recovered incomplete|Incomplete))?)$", wav.stem, re.I)
     if not m:
@@ -71,13 +71,13 @@ def rename_recording(wav: Path, title: str) -> Path | None:
     new = wav.with_name("%s - %s - %s%s%s" % (m.group(1), clean_title(title), m.group(2), m.group(3), wav.suffix))
     if new == wav:
         return wav
-    if new.exists() or any(transcript_path(new, e).exists() for e in ("txt", "srt", "marks", "highlights", "notes", "mynotes")):
+    if new.exists() or any(transcript_path(new, e).exists() for e in ("txt", "srt", "marks", "highlights", "notes", "mynotes", "voices")):
         return None
     try:
         wav.rename(new)
     except OSError:
         return None
-    for e in ("txt", "srt", "marks", "highlights", "notes", "mynotes"):
+    for e in ("txt", "srt", "marks", "highlights", "notes", "mynotes", "voices"):
         if transcript_path(wav, e).exists():
             try:
                 transcript_path(wav, e).rename(transcript_path(new, e))

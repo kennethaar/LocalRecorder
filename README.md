@@ -36,6 +36,8 @@ Not in a call app? Click **Record** on the panel, or press **Ctrl+Alt+R**.
 - Wrong microphone or speakers, or the notice in another language? **Settings**.
 - Names spelled wrong? Add them in **Settings > Names and words**.
 - Took notes in the call? Click **+ Your notes** after Stop and paste them: the summary uses them.
+- More than one person on the other side? Each voice gets its own heading. Click **? 2** to
+  name it, and later calls know that voice. **Settings > Voices** forgets a name.
 
 The app hears your voice and the others' separately, so it knows who promised what, and who said
 what.
@@ -46,6 +48,7 @@ what.
 | --- | --- |
 | **Me** | You, through your microphone. |
 | **Others** | Everyone else on the call. |
+| **? 2** | A voice on the other side you have not named yet. Click it to name it. |
 | **To-do** | Something you promised to do. |
 | **Waiting for** | Something someone else promised you. |
 
@@ -95,12 +98,14 @@ so you can still get it back. Your recordings stay where they are.
 
 ## Coming later
 
-- **Speaker names:** tell apart the people in a group call, and name them.
 - **Faster transcripts** on a computer with an NVIDIA graphics card.
 
 ## License
 
 Free and open source, under [GPL-3.0](LICENSE).
+
+Voices are told apart with [Wespeaker](https://github.com/wenet-e2e/wespeaker)'s ResNet34 model
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), downloaded unchanged the first time.
 
 Technical details, translating the notice, and building the app: see
 [TECHNICAL.md](TECHNICAL.md).

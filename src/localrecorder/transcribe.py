@@ -4,7 +4,8 @@
     python -m localrecorder.transcribe --stay    (jobs on stdin, models kept loaded: serve())
 
 The left channel is what the user heard (Others), the right channel their microphone (Me), so
-no speaker detection is needed. Progress goes to stdout, one JSON object per line:
+no speaker detection is needed for those two. Within Others, voices.py tells the people apart
+at the end (tell_voices), after the echo is taken out of Me. Progress goes to stdout, one JSON object per line:
 
     {"state": "Working", "percent": 0-100, "step": 1-4, "detail": ..., "download": ...}
     {"state": "Done", "language": "sv"} / {"state": "Error", "detail": ...}
@@ -81,6 +82,9 @@ def folder_bytes(folder):
 
 def _model_files(model_name):
     """(repo, files to fetch, files that must be there)."""
+    from . import voices
+    if model_name == voices.MODEL:
+        return voices.REPO, [voices.FILE], [voices.FILE]
     if model_name == ENGLISH_MODEL:
         return PARAKEET_REPO, PARAKEET_FILES, PARAKEET_FILES   # its files come down side by side
     from faster_whisper.utils import _MODELS
@@ -92,8 +96,14 @@ def cached_model(model_name):
     """The model's folder when it is on this PC, else None. Never downloads."""
     from huggingface_hub import try_to_load_from_cache
     repo, _, needed = _model_files(model_name)
-    cached = [try_to_load_from_cache(repo, f) for f in needed]
+    cached = [try_to_load_from_cache(repo, f, revision=_revision(model_name)) for f in needed]
     return os.path.dirname(cached[0]) if all(isinstance(c, str) for c in cached) else None
+
+
+def _revision(model_name):
+    """The one version of the model's files to fetch; None: the latest."""
+    from . import voices
+    return voices.REVISION if model_name == voices.MODEL else None
 
 
 def get_speech_model(model_name, stall=300):
@@ -101,9 +111,10 @@ def get_speech_model(model_name, stall=300):
     from huggingface_hub import HfApi, constants, snapshot_download
 
     repo, patterns, _ = _model_files(model_name)
-    if model_name == ENGLISH_MODEL:
+    revision = _revision(model_name)
+    if model_name == ENGLISH_MODEL or revision:
         def download_model(_):
-            return snapshot_download(repo, allow_patterns=patterns)
+            return snapshot_download(repo, allow_patterns=patterns, revision=revision)
     else:
         from faster_whisper.utils import download_model
     folder = cached_model(model_name)
@@ -111,7 +122,7 @@ def get_speech_model(model_name, stall=300):
         say("Speech model %s is on this PC" % repo)
         return folder
     try:
-        info = HfApi().model_info(repo, files_metadata=True, timeout=30)
+        info = HfApi().model_info(repo, revision=revision, files_metadata=True, timeout=30)
         total = sum(s.size or 0 for s in info.siblings if any(fnmatch.fnmatch(s.rfilename, p) for p in patterns))
     except Exception as e:
         raise RuntimeError("Could not reach the speech model download. Check the internet connection and try again. (%s)" % e)
@@ -395,6 +406,34 @@ def parakeet_side(model, channel, speaker, batch, progress):
     return piece_rows(stretches, speaker)
 
 
+def voice_model(threads):
+    """The voiceprint model (voices.py), fetched the first time and checked."""
+    from . import voices
+    path = os.path.join(get_speech_model(voices.MODEL), voices.FILE)
+    if not voices.check_model(path):
+        raise RuntimeError("The voice model on this PC is not the one this app was made for")
+    return voices.Embedder(path, threads)
+
+
+def tell_voices(rows, channel, threads, embedder=None):
+    """(rows, prints): the Others lines said by a name or Voice 1, 2... (voices.label). Telling
+    voices apart is extra: when it cannot be done (no internet the first time, a broken model)
+    the transcript comes as before, with Others, and the log says why."""
+    from . import voices
+    if not any(r.split("\t")[2:3] == ["Others"] for r in rows):
+        return list(rows), {}
+    try:
+        t = time.time()
+        known = voices.load()
+        out, prints = voices.label(rows, channel, (embedder or voice_model)(threads).print_of, known)
+        say("Voices: %d on the other side, %d of them named, in %.0f s" % (
+            len(prints), sum(1 for k in prints if not voices.is_unknown(k)), time.time() - t))
+        return out, prints
+    except Exception as e:
+        say("Voices not told apart: %r" % e)
+        return list(rows), {}
+
+
 def sizes_after_crash(trying, speaker):
     """How many pieces at once to try for a side. The speech engine can crash outright (a stack
     overflow in CTranslate2 with 8 pieces on 14 threads, 2026-12-07), which Python cannot catch:
@@ -503,6 +542,7 @@ def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
     to_write = [s for s, _ in speakers if saved[s] is None]
     skipped, before = {"Others": 0.0, "Me": 0.0}, {"Others": [], "Me": []}   # the live part's share
 
+    left = None
     if to_write:
         t = time.time()
         left, right = read_channels(wav)
@@ -603,6 +643,14 @@ def _main(wav, out, hint, model_name, work_dir, threads, kept, used):
     rows = saved["Others"][1] + saved["Me"][1]
     cleaned = remove_echo(rows)
     say("Echo of others left out of Me: %d lines changed or removed" % len(set(rows) - set(cleaned)))
+    # Who on the other side said what: after the echo is out, which needs Others as one side.
+    emit(state="Working", percent=99, step=4, detail="Telling voices apart")
+    others = None
+    if any(r.split("\t")[2:3] == ["Others"] for r in cleaned):
+        others = left if left is not None else read_channels(wav)[0]
+    from . import voices
+    cleaned, prints = tell_voices(cleaned, others, threads or thread_count(recording=True))
+    voices.save_prints(str(out) + ".voices", prints)
     tmp = Path(str(out) + ".tmp")
     tmp.write_text("".join(r + "\n" for r in cleaned), encoding="utf-8")
     tmp.replace(out)

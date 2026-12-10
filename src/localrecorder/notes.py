@@ -57,7 +57,7 @@ NEAR = 120   # s: an item's words are looked for in the turns this close to the 
 _SMALL = set("a an the to of and or for in on at with from by is are be i ll will we you it that this "
              "my your our me us he she they them his her its can do".split())
 
-PIECE = """You read one part of a meeting transcript. Lines start with [hh:mm:ss] and a speaker: "Me" is the user, "Others" is everyone else on the call.
+PIECE = """You read one part of a meeting transcript. Lines start with [hh:mm:ss] and a speaker: "Me" is the user; any other speaker ("Others", a name, or "Voice 2") is someone else on the call.
 Reply with one line of compact JSON, no line breaks or indentation:
 {"topics":[["hh:mm:ss","3-6 word title"]],"todos":[["hh:mm:ss","exact words copied from that line, max 12","short to-do"]],"waiting":[["hh:mm:ss","exact words copied from that line, max 12","what, from whom"]],"summary":"2-3 sentences"}
 Rules:

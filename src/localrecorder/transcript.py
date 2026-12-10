@@ -120,13 +120,24 @@ def subtitles(segs: list[Segment]) -> str:
 
 
 def write(wav: Path, tsv: Path) -> Path:
-    """Writes <recording>.txt and .srt from the transcriber's rows. Returns the .txt."""
+    """Writes <recording>.txt and .srt from the transcriber's rows. Returns the .txt. The voices'
+    prints the transcriber left beside the rows (<tsv>.voices) go beside the recording; a new
+    transcript without them leaves none of the old ones."""
     segs = parse_rows(Path(tsv).read_text(encoding="utf-8").splitlines())
     for ext, body in (("txt", text(segs)), ("srt", subtitles(segs))):
         p = transcript_path(wav, ext)
         tmp = p.with_suffix(p.suffix + ".tmp")
         tmp.write_text(body, encoding="utf-8")
         tmp.replace(p)
+    prints = Path(str(tsv) + ".voices")
+    if prints.exists():   # written, not moved: the work folder may be on another disk
+        p = transcript_path(wav, "voices")
+        tmp = p.with_suffix(".voices.tmp")
+        tmp.write_text(prints.read_text(encoding="utf-8"), encoding="utf-8")
+        tmp.replace(p)
+        prints.unlink()
+    else:
+        transcript_path(wav, "voices").unlink(missing_ok=True)
     return transcript_path(wav, "txt")
 
 

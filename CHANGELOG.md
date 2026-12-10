@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.22.0 - 2026-12-10
+
+- Voices: the people on the other side each get their own heading in the transcript. A voice
+  not yet named shows as ? 2; click it to name it, and later calls give that voice its name.
+- Voices: Settings lists the names you gave, each with Forget. The app keeps a voiceprint
+  (numbers, not sound) per name, on this PC only.
+- Voices: the first transcript downloads a 26 MB voice model, checked before use. Without it the
+  transcript comes as before, with Others.
+- Summary: to-dos and waiting-fors say who, by name, once a voice is named.
+
 ## 0.21.1 - 2026-12-10
 
 - Transcripts: lines Whisper makes up over silence are left out, such as the subtitle credit

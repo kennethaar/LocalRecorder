@@ -113,6 +113,21 @@ WORDS = "Names and words"
 WORDS_TIP = "Spelled like this in transcripts and notes. One per line."
 WORDS_TOO_LONG = "Too long: the last lines are left out."
 
+# Voices (mockup B, 2026-12-10): the people on the other side, by name once named.
+VOICES = "Voices"
+VOICES_NONE = "None yet. Click a ? in a transcript to name a voice."
+FORGET = "Forget"
+NAME_VOICE = "Who is this?"
+NAME_VOICE_TIP = "Click to name this voice. Later calls will know it."
+
+
+def voice_label(speaker: str) -> str:
+    """How a speaker shows in the transcript window: a voice not yet named ("Voice 2") as "? 2",
+    a name as it is."""
+    import re
+    m = re.fullmatch(r"Voice (\d+)", speaker or "")
+    return "? " + m.group(1) if m else speaker
+
 # Your notes (mockup A, 2026-12-09): pasted after Stop, before the summary; the link, its box,
 # and the line while the summary waits for them.
 MINE = "Your notes"

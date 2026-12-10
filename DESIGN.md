@@ -636,6 +636,43 @@ second row; a ⧉ icon by the words) C was picked, with the words "Say you're re
 - **Record when not in a call** asks the same way, so the idle button is Record again: Record,
   then They agreed: Record. The shortcut does the same. Still two clicks by hand, as before.
 
+### 31. Voices on the other side, named once (0.22.0)
+
+Section 1 keeps two channels instead of speaker detection, and that stays: Me is the
+microphone, never guessed. What the channels cannot say is who on the other side spoke. The
+maintainer asked for it (2026-12-10), and of three mockups (A numbered heads named by click,
+B names shown with a Voices list in Settings, C a question after every call) B was picked:
+
+    00:15  Anna  We're about 10 % over.     known voice, named by the app
+    00:19  ?  2  Mostly travel.             unknown: click to name
+    Settings > Voices:  Anna [Forget]   Lars [Forget]
+
+- **Only Others is split, after the echo is out.** `voices.label` runs on the transcriber's
+  rows once `remove_echo` (which needs Others as one side) is done. Each Others line gets a
+  print from up to 20 s of its audio; lines are grouped by average likeness (SAME 0.35); a
+  group heard under 3 s joins the closest one (one odd line is not a person); lines under 1 s
+  join the closest group. Lines, not a separate segmenter: the transcript already splits where
+  words pause, so a line is nearly always one person, and the voice lands on the same line the
+  user reads.
+- **Wespeaker ResNet34 on onnxruntime, features in numpy.** One 26 MB ONNX file, pinned to a
+  commit and SHA-256 checked, fetched like the speech models. sherpa-onnx and pyannote were
+  the alternatives: sherpa-onnx ships its own onnxruntime (two in one process; on Windows the
+  DLL names clash), pyannote needs torch (section 5). Kaldi's fbank is 30 lines of numpy and
+  matches kaldi-native-fbank to 0.0004.
+- **Measured** on four LibriVox readers (clean speech, not a call codec): 4 s clips of one
+  person score 0.57 and up, two people 0.22 and below. A 10-minute three-reader call: every
+  line to the right voice, 11 s on 4 threads; named again on a second pass. Real calls will be
+  noisier; SAME and KNOWN (0.55) are the two numbers to move.
+- **Names, not audio, are kept.** `voices.json` in the app folder holds up to 10 prints per
+  name; `<recording>.voices` holds one print per voice of that call, so naming later needs no
+  audio and follows a rename. Forget (Settings, on Save) drops a name. The log says how many
+  voices, never a name.
+- **Telling voices apart is extra.** No internet the first time or a bad model: the
+  transcript comes with Others, as before. Old transcripts keep Others; Transcribe again
+  splits them. Others itself is not clickable: it has no print to learn from.
+- **Files say "Voice 2"; the window says "? 2".** The .txt, the summary and the AI read a
+  word; the window shows that it is not known yet.
+
 ## Similar projects (researched 2026-12-02)
 
 | Project | Platforms | Capture | Speech | Take-away |

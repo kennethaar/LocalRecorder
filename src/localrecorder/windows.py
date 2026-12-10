@@ -803,6 +803,7 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.words_note)
         self.words_box = None
         self._show_words()
+        self._voices(lay)
 
         self._announcement(lay, system_lang)
 
@@ -868,6 +869,52 @@ class SettingsDialog(QDialog):
         box = self.words_box = TextDialog(self, _states().WORDS, _states().WORDS_TIP, "\n".join(words.load()))
         box.accepted.connect(lambda: (words.save(box.text.toPlainText()), self._show_words()))
         box.open()
+
+    def _voices(self, lay):
+        """Voices (mockup B, 2026-12-10): each name the user gave a voice, with Forget. Forgotten
+        on Save, as the rest of Settings."""
+        from PySide6.QtWidgets import QFrame, QScrollArea
+        from . import voices
+        st = _states()
+        self.forgotten = []
+        lay.addSpacing(12)
+        lay.addWidget(_label(st.VOICES))
+        known = voices.names()
+        self.voices_none = _label(st.VOICES_NONE, quiet=True)
+        self.voices_none.setVisible(not known)
+        lay.addWidget(self.voices_none)
+        if not known:
+            return
+        body = QWidget()
+        rows = QVBoxLayout(body)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(2)
+        for name in known:
+            holder = QWidget()
+            row = QHBoxLayout(holder)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.addWidget(_label(name, wrap=False))
+            row.addStretch(1)
+            forget = QPushButton(st.FORGET)
+            forget.setAutoDefault(False)
+            forget.clicked.connect(lambda _=False, n=name, h=holder: self._forget(n, h, len(known)))
+            row.addWidget(forget)
+            rows.addWidget(holder)
+        if len(known) <= 4:
+            lay.addWidget(body)
+            return
+        area = QScrollArea()   # a long list scrolls; Settings stays its size
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setWidget(body)
+        area.setFixedHeight(body.sizeHint().height() * 4 // len(known) + 4)
+        lay.addWidget(area)
+
+    def _forget(self, name, holder, count):
+        self.forgotten.append(name)
+        holder.hide()
+        self.voices_none.setVisible(len(self.forgotten) == count)
 
     def _announcement(self, lay, system_lang):
         """The notice Copy notice copies, per language (Announce 1, 2026-12-05)."""
@@ -1022,6 +1069,9 @@ class SettingsDialog(QDialog):
         for lang, text in self.notes.items():
             if text.strip() != (announce.note(lang) or ""):
                 announce.set_note(lang, text)
+        from . import voices
+        for name in self.forgotten:
+            voices.forget(name)
         return s
 
 
@@ -1535,9 +1585,9 @@ class _Lens(QWidget):
         lanes = {"Others": (strip.y() + 6, "#3b82f6"), "Me": (strip.y() + 26, "#a78bfa")}
         on = w.line_from(self.t)
         for i, s in enumerate(w.segs):
-            if s.end < start or s.start > start + strip.width() * PER_PX or s.speaker not in lanes:
+            if s.end < start or s.start > start + strip.width() * PER_PX or not s.speaker:
                 continue
-            top, colour = lanes[s.speaker]
+            top, colour = lanes["Me" if s.speaker == "Me" else "Others"]   # a named voice is Others
             c = QColor(MARK_FILL if i == on else colour)
             p.setPen(QPen(c, 1))
             c.setAlpha(110)
@@ -1582,7 +1632,7 @@ class _Lens(QWidget):
             p.setPen(pal.text().color() if r == 0 else pal.placeholderText().color())
             if r == 0:   # a small bookmark where it lands
                 p.drawPixmap(16, round(y + (self.ROW - 12) / 2), _icon("bookmark-fill").pixmap(12, 12))
-            line = "%s  %s  %s" % (st.short_time(s.start, d), s.speaker, s.text)
+            line = "%s  %s  %s" % (st.short_time(s.start, d), st.voice_label(s.speaker), s.text)
             p.drawText(band.adjusted(24, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, fm.elidedText(line, Qt.TextElideMode.ElideRight, width - 28))
         p.end()
 
@@ -1696,13 +1746,16 @@ class _Text(QTextBrowser):
             self.win.play_line(i)
         elif kind == "mark":
             self.win.play_mark(i)
+        elif kind == "head":
+            self.win.ask_voice(i)
 
     def mouseMoveEvent(self, e):
         super().mouseMoveEvent(e)
         if not e.buttons():
-            kind = self.kind_at(e.position().toPoint())[0]
-            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if kind in ("line", "mark")
-                                      else Qt.CursorShape.IBeamCursor)
+            kind, i = self.kind_at(e.position().toPoint())
+            can = kind in ("line", "mark") or (kind == "head" and self.win.voice_of(i))
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if can else Qt.CursorShape.IBeamCursor)
+            self.setToolTip(_states().NAME_VOICE_TIP if kind == "head" and self.win.voice_of(i) else "")
 
     def selected_lines(self):
         """(first, last) line of the selection, or None."""
@@ -1751,6 +1804,8 @@ class _Text(QTextBrowser):
                 self.win.play_line(i)
             elif kind == "mark":
                 self.win.play_mark(i)
+            elif kind == "head":
+                self.win.ask_voice(i)
         elif e.key() == Qt.Key.Key_Escape:
             e.ignore()   # the window: clears the search, then closes
         else:
@@ -1778,8 +1833,9 @@ class TranscriptWindow(QWidget):
                  save_marks=lambda seconds: None, notes=None, notes_status="", save_notes=lambda n: None,
                  write_notes=lambda: None, notes_format="Email", save_format=lambda fmt: None,
                  highlights=(), save_highlights=lambda items: None, name_highlights=lambda: None,
-                 recordings=None, mine="", save_mine=lambda text: None):
-        """mine: the user's own notes from the call; save_mine(text) keeps them. marks: the times pressed, from the .marks file. save_marks(seconds): writes them
+                 recordings=None, mine="", save_mine=lambda text: None, name_voice=None):
+        """name_voice(speaker): a voice's heading was clicked (Voice 2, or a name the app gave);
+        the app asks who it is and calls set_segments. mine: the user's own notes from the call; save_mine(text) keeps them. marks: the times pressed, from the .marks file. save_marks(seconds): writes them
         back after the user moved one. notes: the .notes (summary, to-dos...), or None with
         notes_status saying why (states.notes_status). save_notes(notes): after a tick.
         write_notes(): Write summary / Try again. notes_format: what Copy notes copies, one of
@@ -1800,6 +1856,7 @@ class TranscriptWindow(QWidget):
         self.notes, self.save_notes, self.write_notes = notes, save_notes, write_notes
         self.notes_format, self.save_format = notes_format, save_format
         self.mine, self.save_mine, self.mine_box = mine, save_mine, None
+        self.name_voice = name_voice
         self.setWindowTitle(TITLE)
         self.nstatus = (notes_status, 0, 0, "", "")
         self.tags = {}
@@ -2220,7 +2277,7 @@ class TranscriptWindow(QWidget):
             if s.speaker != speaker:
                 speaker = s.speaker
                 para("head", i, "margin: 12px 0 2px 0;", "<span style='color:%s'>%s</span>&nbsp;&nbsp;&nbsp;<b>%s</b>"
-                     % (quiet, self._states.short_time(s.start, self.player.duration), _esc(s.speaker or "")))
+                     % (quiet, self._states.short_time(s.start, self.player.duration), _esc(self._states.voice_label(s.speaker or ""))))
             para("line", i, "margin: 2px 6px 2px 11px;",
                  self._line_html(i, self._tx.mark(s.text, q, *MARK) if i in hits else None))
         for k in waiting:
@@ -2230,6 +2287,26 @@ class TranscriptWindow(QWidget):
         self.scroll.hl_lines = {i for i in range(len(self.segs)) if self.highlight_of(i) >= 0}
         self.scroll.set_blocks("".join(html), kinds)
         self.scroll.light(self.current)
+
+    def voice_of(self, i):
+        """The voice whose heading is at line i, when it can be named: not Me, and not Others
+        (a transcript from before voices were told apart has no prints to learn from)."""
+        if self.name_voice is None or not 0 <= i < len(self.segs):
+            return ""
+        speaker = self.segs[i].speaker
+        return "" if speaker in ("", "Me", "Others") else speaker
+
+    def ask_voice(self, i):
+        """A voice's heading was clicked, or Enter pressed on it."""
+        voice = self.voice_of(i)
+        if voice:
+            self.name_voice(voice)
+
+    def set_segments(self, segs):
+        """The transcript's lines again, after a voice was named; marks and scroll stay."""
+        self.segs = segs
+        self._tag_lines()
+        self._fill()
 
     def line_from(self, seconds):
         """The first line that starts at or after seconds; the last line if none does."""

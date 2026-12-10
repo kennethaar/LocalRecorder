@@ -894,7 +894,8 @@ class App(QObject):
                                save_highlights=lambda items: self.save_highlights(win.wav, items),
                                name_highlights=lambda: self.queue_naming(win.wav),
                                recordings=lambda folder=Path(self.s.folder): naming.by_time(folder),
-                               mine=notes.read_mine(wav), save_mine=lambda text: notes.write_mine(win.wav, text))
+                               mine=notes.read_mine(wav), save_mine=lambda text: notes.write_mine(win.wav, text),
+                               name_voice=lambda speaker: self.name_voice(win, speaker))
         win.switch.connect(lambda other: self.switch_recording(win, other))
         win.all_recordings.connect(self.open_recordings)
         if at is not None:
@@ -911,6 +912,30 @@ class App(QObject):
         if line >= 0:
             win.find_and_play(query, line)
         say("Transcript player opened: %s (%d lines)" % (wav, len(segs)))
+
+    def name_voice(self, win, speaker):
+        """A voice's heading was clicked in a transcript: who is it? The name goes into this
+        transcript, its to-dos, and the list of voices, so later calls know it (mockup B,
+        2026-12-10). The log says that a voice was named, never the name."""
+        from . import notes, voices
+        if self.tx is not None and Path(win.wav).with_suffix("") == Path(self.tx_wav).with_suffix(""):
+            return   # being transcribed again: its transcript is about to be replaced
+        current = "" if voices.is_unknown(speaker) else speaker
+        name, ok = QInputDialog.getText(win, TITLE, states.NAME_VOICE, text=current)
+        name = voices.clean_name(name) if ok else ""
+        if not name or name == speaker:
+            return
+        try:
+            segs = voices.name_voice(win.wav, speaker, name)
+        except (OSError, ValueError) as e:
+            say("Could not name the voice: %s" % e)
+            QMessageBox.information(win, TITLE, "The transcript could not be changed. Is it open in another app?")
+            return
+        say("A voice was named in %s" % win.wav)
+        win.set_segments(segs)
+        n = notes.read(win.wav)
+        if n is not None:
+            win.set_notes(n)
 
     def save_marks(self, wav, seconds):
         """A mark was moved in the transcript: kept beside the recording."""
