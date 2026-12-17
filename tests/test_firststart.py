@@ -165,3 +165,17 @@ def test_the_page_shows_no_bookmark_shortcut():
 def test_the_windows_launcher_opens_the_page_and_shows_its_address():
     cmd = (ROOT / "localrecorder.cmd").read_text(encoding="utf-8")
     assert "docs\welcome.html" in cmd and "cls" not in cmd   # no redrawn slides: they blinked
+
+
+def test_the_windows_launcher_runs_pythonorgs_signed_python_not_uvs():
+    """Smart App Control blocks unsigned programs, and uv's Python is not signed (2026-12-17).
+    python.org's NuGet package is, by the Python Software Foundation: pinned, checksum-checked,
+    and uv may not fetch a Python of its own."""
+    import re
+    cmd = (ROOT / "localrecorder.cmd").read_text(encoding="utf-8")
+    assert "api.nuget.org/v3-flatcontainer/%PYPKG%/%PY_VERSION%/" in cmd
+    for arch in ("AMD64", "ARM64"):
+        assert re.search(r'set "PY_SHA_%s=[0-9a-f]{64}"' % arch, cmd), arch
+    sync = next(line for line in cmd.splitlines() if line.startswith("set SYNC="))
+    assert '--python "%PY%"' in sync and "--no-python-downloads" in sync
+    assert "LocalRecorder.exe" not in cmd.replace("program\\LocalRecorder.exe,", "")

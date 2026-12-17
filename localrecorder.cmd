@@ -1,7 +1,8 @@
 @echo off
 rem Starts Local Recorder from this folder on Windows. Nothing to install, no admin rights: the
-rem first start fetches uv (one small program, checked against its published checksum), and uv
-rem fetches a private Python and the app's libraries into %LOCALAPPDATA%\LocalRecorder.
+rem first start fetches uv (one small program, checked against its published checksum) and
+rem python.org's Python (its NuGet package, checked against the checksum below), and uv fetches
+rem the app's libraries into %LOCALAPPDATA%\LocalRecorder.
 rem Later starts take a second. Uses curl, tar and certutil, which ship with Windows 10 and 11.
 rem
 rem   localrecorder.cmd            start the app
@@ -15,6 +16,15 @@ if defined LOCALRECORDER_HOME (set "DATA=%LOCALRECORDER_HOME%") else (set "DATA=
 set "ENV=%DATA%\env"
 set "LOG=%DATA%\setup.log"
 set "UV_VERSION=0.13.12"
+rem python.org's own build: its programs are signed by the Python Software Foundation. uv's
+rem Python is not signed, and Smart App Control blocks unsigned programs (2026-12-17).
+rem 3.12.10 is the last 3.12 that python.org built for Windows. A new version needs both
+rem checksums: certutil -hashfile <package> SHA256.
+set "PY_VERSION=3.12.10"
+set "PY_SHA_AMD64=0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8"
+set "PY_SHA_ARM64=e397423b13b1f1db294cd822b13a695b9f95193f2dc4572ff30dd5cd83b99c37"
+set "PYDIR=%DATA%\python-%PY_VERSION%"
+set "PY=%PYDIR%\tools\python.exe"
 if not exist "%DATA%" mkdir "%DATA%"
 set "UV_PROJECT_ENVIRONMENT=%ENV%"
 rem Copy, never hardlink: OneDrive's cloud-file filter refuses uv's hardlinks (os error 396).
@@ -54,10 +64,7 @@ set "UV=%DATA%\uv\uv.exe"
 where uv >nul 2>&1 && for /f "delims=" %%u in ('where uv') do if not exist "%UV%" set "UV=%%u"
 if exist "%UV%" goto :have_uv
 
-if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" (set "ARCH=x86_64-pc-windows-msvc") else if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" (set "ARCH=aarch64-pc-windows-msvc") else (
-  echo This computer's processor ^(%PROCESSOR_ARCHITECTURE%^) is not supported.
-  goto :fail
-)
+call :arch || goto :fail
 set "URL=https://github.com/astral-sh/uv/releases/download/%UV_VERSION%/uv-%ARCH%.zip"
 set "TMPD=%TEMP%\localrecorder-uv-%RANDOM%"
 mkdir "%TMPD%"
@@ -80,7 +87,19 @@ rmdir /s /q "%TMPD%"
 set "UV=%DATA%\uv\uv.exe"
 
 :have_uv
-set SYNC="%UV%" sync --project "%APP%" --extra transcribe --python 3.12 --quiet
+if not exist "%PYDIR%\tools\pythonw.exe" call :get_python || goto :fail
+rem An env made from another Python (uv's, before 0.21.2) is made again from this one.
+set "HOME_NOW="
+if exist "%ENV%\pyvenv.cfg" for /f "usebackq tokens=1,* delims== " %%a in ("%ENV%\pyvenv.cfg") do if /i "%%a"=="home" set "HOME_NOW=%%b"
+if exist "%ENV%" if /i not "%HOME_NOW%"=="%PYDIR%\tools" (
+  echo %DATE% %TIME% Making the env again from python.org's Python %PY_VERSION%>>"%LOG%"
+  rmdir /s /q "%ENV%" >nul 2>&1
+  if exist "%ENV%" (
+    echo Local Recorder is still running. Quit it from its icon by the clock, then start it again.
+    goto :fail
+  )
+)
+set SYNC="%UV%" sync --project "%APP%" --extra transcribe --python "%PY%" --no-python-downloads --quiet
 if exist "%ENV%\Scripts\pythonw.exe" (
   %SYNC% >>"%LOG%" 2>&1
 ) else (
@@ -157,12 +176,13 @@ exit /b 0
 rem The env's own Python, started directly: the env's pythonw.exe is a redirector that starts it
 rem anyway and costs most of a second. __PYVENV_LAUNCHER__ tells it which env it runs in, as the
 rem redirector does; set only now, so uv never sees it. Without pyvenv.cfg's home, the redirector.
-rem The app runs from a copy of it that keeps one path, program\LocalRecorder.exe: Windows
-rem remembers per program file whether a tray icon shows, and uv's Python is a new file after each
-rem update, so the dot hid (2026-12-07). Copied again when Python changes; if that cannot be done
-rem (the copy is running), the base Python starts.
+rem No copy of Python under a name of our own: 0.19.5 ran the app from program\LocalRecorder.exe,
+rem an unsigned copy of pythonw.exe, and Smart App Control blocked it on a personal PC
+rem (2026-12-17). A copy left by an older version is removed. The tray icon may hide in the
+rem overflow again after a Python update (DESIGN section 28): the maintainer's choice.
 set "PYW=%ENV%\Scripts\pythonw.exe"
 set "BASE="
+if exist "%DATA%\program" rmdir /s /q "%DATA%\program" >nul 2>&1
 if not exist "%ENV%\pyvenv.cfg" exit /b 0
 for /f "usebackq tokens=1,* delims== " %%a in ("%ENV%\pyvenv.cfg") do (
   if /i "%%a"=="home" if exist "%%b\pythonw.exe" set "BASE=%%b"
@@ -170,22 +190,50 @@ for /f "usebackq tokens=1,* delims== " %%a in ("%ENV%\pyvenv.cfg") do (
 if not defined BASE exit /b 0
 set "PYW=%BASE%\pythonw.exe"
 set "__PYVENV_LAUNCHER__=%ENV%\Scripts\pythonw.exe"
-set "PROG=%DATA%\program"
-set "STALE="
-call :differs "%BASE%\pythonw.exe" "%PROG%\LocalRecorder.exe"
-for %%f in ("%BASE%\*.dll") do call :differs "%%~f" "%PROG%\%%~nxf"
-if not defined STALE goto :program_ready
-if not exist "%PROG%" mkdir "%PROG%"
-copy /y "%BASE%\pythonw.exe" "%PROG%\LocalRecorder.exe" >nul 2>&1 || exit /b 0
-for %%f in ("%BASE%\*.dll") do copy /y "%%~f" "%PROG%\" >nul 2>&1 || exit /b 0
-:program_ready
-set "PYW=%PROG%\LocalRecorder.exe"
 exit /b 0
 
-rem Copies keep their date, so the same size and date means the same file, without reading it.
-:differs
-if not exist "%~2" (set "STALE=1") else if not "%~z1 %~t1"=="%~z2 %~t2" set "STALE=1"
+:arch
+if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" (
+  set "ARCH=x86_64-pc-windows-msvc"
+  set "PYPKG=python"
+  set "PY_SHA=%PY_SHA_AMD64%"
+  exit /b 0
+)
+if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" (
+  set "ARCH=aarch64-pc-windows-msvc"
+  set "PYPKG=pythonarm64"
+  set "PY_SHA=%PY_SHA_ARM64%"
+  exit /b 0
+)
+echo This computer's processor (%PROCESSOR_ARCHITECTURE%) is not supported.
+exit /b 1
+
+rem python.org's NuGet package is a zip with the whole Python in tools\: no installer, no admin.
+:get_python
+call :arch || exit /b 1
+set "PYURL=https://api.nuget.org/v3-flatcontainer/%PYPKG%/%PY_VERSION%/%PYPKG%.%PY_VERSION%.nupkg"
+set "TMPD=%TEMP%\localrecorder-py-%RANDOM%"
+mkdir "%TMPD%"
+echo Getting Python %PY_VERSION%, python.org's build...
+echo Getting Python from %PYURL%>>"%LOG%"
+curl -fsSL "%PYURL%" -o "%TMPD%\python.zip" || goto :python_download_failed
+set "GOT="
+for /f "skip=1 delims=" %%h in ('certutil -hashfile "%TMPD%\python.zip" SHA256') do if not defined GOT set "GOT=%%h"
+set "GOT=%GOT: =%"
+if /i not "%PY_SHA%"=="%GOT%" (
+  echo The Python download did not match its checksum.
+  rmdir /s /q "%TMPD%"
+  exit /b 1
+)
+if exist "%PYDIR%" rmdir /s /q "%PYDIR%"
+mkdir "%PYDIR%"
+tar -xf "%TMPD%\python.zip" -C "%PYDIR%" tools || goto :python_download_failed
+rmdir /s /q "%TMPD%"
 exit /b 0
+:python_download_failed
+echo Could not download Python. Is this PC online, and may it reach api.nuget.org?
+if exist "%TMPD%" rmdir /s /q "%TMPD%"
+exit /b 1
 
 :sync_child
 %SYNC% >>"%LOG%" 2>&1

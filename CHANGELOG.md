@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.21.2 - 2026-12-17
+
+- Windows: runs on python.org's Python 3.12.10, whose programs are signed by the Python
+  Software Foundation, not on uv's, which are not. Smart App Control blocked the app on a
+  personal PC. The first start after the update gets it (14 MB, from python.org's NuGet
+  package, checked against its checksum) and sets up the libraries again: a few minutes.
+- Windows: the app starts from Python itself again, not from program\LocalRecorder.exe, an
+  unsigned copy of Python under our own name. The launcher removes a copy left by an older
+  version. Known: after a Python update the tray icon may hide under ^ again (DESIGN
+  section 28).
+
 ## 0.21.0 - 2026-12-09
 
 - Your notes: after Stop, + Your notes pastes your own notes from the call, and the summary and

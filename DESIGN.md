@@ -594,6 +594,27 @@ program, hidden under ^ (among 35 icons on that PC), and the user's choice is lo
 - Uninstall moves the app's folder, so the copy goes with it.
 - Not done: showing the icon on the taskbar ourselves (writing `IsPromoted`). The maintainer's
   choice: the user decides once, and Windows keeps it.
+- **Undone in 0.21.2 (2026-12-17).** Smart App Control on a user's personal Windows 11 PC
+  blocked `program\LocalRecorder.exe`: an unsigned, never-seen program file in AppData, made by
+  a script. The launcher starts the base pythonw.exe again (section 25) and deletes the
+  `program` folder. The maintainer accepts that the tray dot may hide under ^ after a Python
+  update.
+- **Windows runs python.org's Python, not uv's (0.21.2).** uv's Python (python-build-standalone)
+  is not Authenticode-signed; python.org's is, by the Python Software Foundation (checked on
+  python.exe, pythonw.exe, python312.dll and every .pyd in 3.12.10). The launcher fetches its
+  NuGet package (`python` / `pythonarm64` on api.nuget.org: the whole Python in `tools\`, a
+  zip, no installer, no admin) into `python-<version>` in the app's folder, checks the pinned
+  SHA-256, and gives it to uv with `--python ... --no-python-downloads`. An env whose
+  pyvenv.cfg home is another Python is deleted and made again. uv.exe itself is signed.
+  - **3.12.10 is the last 3.12 python.org built for Windows**; later 3.12 releases are source
+    only. Every dependency in uv.lock has a cp313 (or abi3) Windows wheel, so 3.13 is the
+    next step when 3.12.10 is too old; it needs testing on Windows first.
+  - **The libraries' binaries are mostly not signed** (checked 2026-12-17 on the cp312
+    win_amd64 wheels in uv.lock): PySide6, shiboken6 and onnxruntime are; av (72 of 72),
+    numpy (20 of 21), ctranslate2 (2 of 4), cffi, hf-xet, protobuf, pyyaml and tokenizers are
+    not. Smart App Control checks DLLs too but lets through unsigned files Microsoft's cloud
+    knows; whether these pass is untested. If one is blocked, its name is in the block
+    message.
 
 ### 29. On Windows the first start opens a page, not slides in the console (0.19.6)
 

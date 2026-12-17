@@ -267,40 +267,14 @@ def _launch(data):
     return json.loads((data / "started.json").read_text())
 
 
-def test_the_app_starts_from_one_program_file_windows_can_remember(tmp_path):
-    """Windows remembers per program file whether a tray icon shows or hides under ^. The app ran
-    from uv's Python, a new file to Windows after each Python update, and the dot was nowhere to
-    be seen (2026-12-07). It runs from LocalRecorder.exe in the app's folder, in its env."""
+def test_the_app_starts_from_python_itself_not_a_copy_under_our_name(tmp_path):
+    """0.19.5 ran the app from program/LocalRecorder.exe, an unsigned copy of pythonw.exe, and
+    Smart App Control blocked it on a personal PC (2026-12-17). It runs from the base
+    pythonw.exe, in its env, and a copy left by an older version is removed."""
+    (tmp_path / "program").mkdir()
+    (tmp_path / "program" / "LocalRecorder.exe").write_bytes(b"left by 0.21.0")
     for _ in range(2):
         got = _launch(tmp_path)
-        assert os.path.normcase(got["program"]) == os.path.normcase(str(tmp_path / "program" / "LocalRecorder.exe"))
+        assert os.path.normcase(got["program"]) == os.path.normcase(os.path.join(sys.base_prefix, "pythonw.exe"))
         assert os.path.normcase(got["env"]) == os.path.normcase(str(tmp_path / "env"))
-
-
-def test_after_a_python_update_the_app_starts_from_the_same_file(tmp_path):
-    import time
-    _launch(tmp_path)
-    end = time.monotonic() + 20   # the app from the first start may still be exiting
-    for f in ("LocalRecorder.exe", "python312.dll"):
-        while True:
-            try:
-                (tmp_path / "program" / f).write_bytes(b"the Python before the update")
-                break
-            except PermissionError:
-                if time.monotonic() > end:
-                    raise
-                time.sleep(0.2)
-    got = _launch(tmp_path)
-    assert os.path.normcase(got["program"]) == os.path.normcase(str(tmp_path / "program" / "LocalRecorder.exe"))
-
-
-def test_helpers_of_the_app_started_from_its_program_file_are_one_process(tmp_path):
-    """The program file has no Python beside it: a helper must not fall back to the env's
-    redirector, which starts Python as a second process (0.18.1)."""
-    _launch(tmp_path)
-    out = subprocess.run([str(tmp_path / "program" / "LocalRecorder.exe"), "-c",
-                          "import sys; from localrecorder import child; print(child.interpreter()); print(sys.base_prefix)"],
-                         env=dict(os.environ, __PYVENV_LAUNCHER__=str(sys.prefix) + r"\Scripts\pythonw.exe"),
-                         capture_output=True, text=True, timeout=60)
-    interpreter, base = out.stdout.split("\n")[:2]
-    assert os.path.normcase(interpreter) == os.path.normcase(os.path.join(base, "pythonw.exe")), out.stderr
+    assert not (tmp_path / "program").exists()

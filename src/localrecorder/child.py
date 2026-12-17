@@ -26,8 +26,8 @@ def interpreter():
     """The env's Python. On Windows the env's python.exe is a redirector that starts the base
     Python as a second process: up to 10 s on a scanned PC (the recorder ready 14 s after the
     start, 0.18.0). So the base one is started, told by __PYVENV_LAUNCHER__ which env it runs in,
-    as the launcher does for the app (env() below). From base_prefix, not beside the app's own
-    program: the app runs from a copy, program/LocalRecorder.exe, with no Python beside it."""
+    as the launcher does for the app (env() below). From base_prefix: 0.19.5-0.21.0 ran the app
+    from a copy, program/LocalRecorder.exe, with no Python beside it (gone in 0.21.2)."""
     if sys.platform == "win32" and sys.prefix != sys.base_prefix:
         base = os.path.join(sys.base_prefix, os.path.basename(sys.executable))
         if os.path.exists(base):
